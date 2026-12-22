@@ -5,7 +5,6 @@ import '../src/rust/api/addons.dart' as api;
 import '../util/device.dart';
 import '../widgets/common.dart';
 import '../widgets/panel.dart';
-import '../widgets/side_nav.dart' show accent;
 
 part 'addons_mobile.dart';
 
@@ -217,17 +216,16 @@ class _AddonsPageState extends State<AddonsPage> {
       body: PageBody(
         children: [
           PageHeader(
-            icon: Icons.extension_rounded,
             title: 'Addons',
             subtitle: addons == null
                 ? 'Fontes de catálogos, informações e streams'
-                : '${addons.length} instalado${addons.length == 1 ? '' : 's'} · '
-                      'a ordem define quem é consultado primeiro',
+                : '${addons.length} instalado${addons.length == 1 ? '' : 's'}. '
+                      'Quem está em cima é consultado primeiro.',
           ),
           SectionCard(
             icon: Icons.add_link_rounded,
             title: 'Instalar addon',
-            subtitle: 'Cole a URL do manifest.json do addon (as mesmas do ecossistema Stremio).',
+            subtitle: 'Cole o endereço do addon. São os mesmos usados no Stremio.',
             child: AddFieldRow(
               field: TextField(
                 controller: _controller,
@@ -235,12 +233,6 @@ class _AddonsPageState extends State<AddonsPage> {
                 decoration: InputDecoration(
                   hintText: 'https://.../manifest.json',
                   prefixIcon: const Icon(Icons.link_rounded),
-                  filled: true,
-                  fillColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none,
-                  ),
                 ),
                 onSubmitted: (_) => _install(),
               ),
@@ -325,49 +317,35 @@ class _AddonCard extends StatelessWidget {
     final remove = IconButton(
       tooltip: 'Remover',
       onPressed: onRemove,
-      icon: Icon(Icons.delete_outline_rounded, color: colors.error),
+      icon: const Icon(Icons.delete_outline_rounded),
     );
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.08))),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.symmetric(vertical: 20),
         child: Column(
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: NetImage(url: addon.logo, fit: BoxFit.contain, icon: Icons.extension_rounded),
-                    ),
-                    Positioned(
-                      left: -6,
-                      top: -6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: colors.primary,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '$position',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colors.onPrimary,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                SizedBox(
+                  width: 28,
+                  child: Text(
+                    '$position',
+                    style: theme.textTheme.titleMedium?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                ),
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(corner(16)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: NetImage(url: addon.logo, fit: BoxFit.contain, icon: Icons.extension_rounded),
                 ),
                 const SizedBox(width: 18),
                 Expanded(
@@ -400,26 +378,13 @@ class _AddonCard extends StatelessWidget {
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          if (addon.catalogs.isNotEmpty)
-                            _Capability(
-                              icon: Icons.view_carousel_rounded,
-                              label: '${addon.catalogs.length} catálogos',
-                            ),
-                          if (addon.resources.contains('meta'))
-                            const _Capability(icon: Icons.info_outline_rounded, label: 'Informações'),
-                          if (addon.providesStreams)
-                            const _Capability(
-                              icon: Icons.play_circle_outline_rounded,
-                              label: 'Streams',
-                              strong: true,
-                            ),
-                        ],
-                      ),
+                      if (_offers(addon).isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _offers(addon),
+                          style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -430,38 +395,6 @@ class _AddonCard extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _Capability extends StatelessWidget {
-  const _Capability({required this.icon, required this.label, this.strong = false});
-
-  final IconData icon;
-  final String label;
-  final bool strong;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final fg = strong ? colors.primary : colors.onSurfaceVariant;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: strong ? colors.primary.withValues(alpha: 0.14) : colors.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: fg),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600),
-          ),
-        ],
       ),
     );
   }

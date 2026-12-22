@@ -10,6 +10,7 @@ import '../widgets/common.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/featured_banner.dart';
 import '../widgets/mobile_hero.dart';
+import '../widgets/search_field.dart';
 import '../widgets/side_nav.dart' show SideNav;
 import '../widgets/smooth_scroll.dart';
 import 'player_page.dart';
@@ -19,19 +20,27 @@ import 'player_page.dart';
 /// aparecem aqui mesmo, no lugar dos catálogos, enquanto se digita; um magnet
 /// ou link https colado toca direto.
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.search, this.scrolled, this.showTopBar = true});
+
+  /// No computador, a busca fica no menu do app: o texto dela, e o aviso de
+  /// que há conteúdo passando por baixo do menu, são de quem monta o menu.
+  final TextEditingController? search;
+  final ValueNotifier<bool>? scrolled;
+
+  /// Mostra a busca desta tela, no topo.
+  final bool showTopBar;
 
   @override
-  State<HomePage> createState() => _HomePageState();
+  State<HomePage> createState() => HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class HomePageState extends State<HomePage> {
   List<api.CatalogRef>? _catalogs;
   String? _error;
   List<api.MetaItem> _featured = const [];
   bool _anyRowLoaded = false; // some com o placeholder do banner se nada tiver imagem
   int _refreshToken = 0;
-  final _search = TextEditingController();
+  late final _search = widget.search ?? TextEditingController();
 
   // Busca dentro da tela inicial.
   String _query = '';
@@ -43,7 +52,7 @@ class _HomePageState extends State<HomePage> {
   final _scroll = SmoothScrollController();
   final _searchScroll = SmoothScrollController();
   // Topo ganha fundo ao rolar. Só ele se redesenha, não a tela inteira.
-  final _scrolled = ValueNotifier(false);
+  late final _scrolled = widget.scrolled ?? ValueNotifier(false);
 
   /// Quantas fileiras montar. Na TV começam as primeiras, e as outras vêm
   /// conforme se desce: abrir todas de uma vez carrega dezenas de capas.
@@ -62,16 +71,16 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _loadCatalogs();
     // `positions.last`: na transição entre busca e início pode haver duas listas.
-    _scroll.addListener(() => _scrolled.value = _scroll.positions.last.pixels > 40);
+    _scroll.addListener(() => _scrolled.value = _scroll.positions.last.pixels > 40 || _query.isNotEmpty);
   }
 
   @override
   void dispose() {
-    _search.dispose();
+    if (widget.search == null) _search.dispose();
     _debounce?.cancel();
     _scroll.dispose();
     _searchScroll.dispose();
-    _scrolled.dispose();
+    if (widget.scrolled == null) _scrolled.dispose();
     super.dispose();
   }
 
@@ -84,7 +93,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _refresh() {
+  void refresh() {
     setState(() {
       _featured = const [];
       _anyRowLoaded = false;
@@ -103,7 +112,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Magnet ou link https: toca direto. Texto: vai para a busca.
-  void _submit(String text) {
+  void submit(String text) {
     final query = text.trim();
     if (query.isEmpty) return;
     final link = parsePastedLink(query);
@@ -128,12 +137,11 @@ class _HomePageState extends State<HomePage> {
 
   /// Digitando: busca depois de uma pausa curta (2+ letras). Link colado
   /// não dispara busca (toca ao apertar Enter).
-  void _onTyping(String text) {
-    setState(() {}); // mostra/esconde o ✕
+  void onTyping(String text) {
     _debounce?.cancel();
     final q = text.trim();
     if (q.isEmpty) {
-      _clearSearch();
+      clearSearch();
       return;
     }
     if (q.length < 2 || parsePastedLink(q) != null || q.toLowerCase().startsWith('magnet:')) return;
@@ -142,6 +150,7 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _runSearch(String query) async {
     final request = ++_searchRequest;
+    _scrolled.value = true; // os resultados passam por baixo do menu
     setState(() {
       _query = query;
       _searching = true;
@@ -157,16 +166,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  void _clearSearch() {
+  void clearSearch() {
     _debounce?.cancel();
     _searchRequest++;
     _search.clear();
+    if (_query.isNotEmpty) _scrolled.value = false;
     setState(() {
       _query = '';
       _results = null;
       _searchError = null;
       _searching = false;
     });
+  }
+
+  /// Início, já estando no início: sai da busca e volta ao topo.
+  void goTop() {
+    if (_query.isNotEmpty) return clearSearch();
+    if (_scroll.hasClients) _scroll.animateTo(0, duration: Motion.slow, curve: Motion.curve);
   }
 
   Widget _searchView() {
@@ -214,7 +230,7 @@ class _HomePageState extends State<HomePage> {
                   child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                 ),
               TextButton.icon(
-                onPressed: _clearSearch,
+                onPressed: clearSearch,
                 icon: const Icon(Icons.arrow_back_rounded),
                 label: const Text('Voltar ao início'),
               ),
@@ -297,7 +313,7 @@ class _HomePageState extends State<HomePage> {
       content = compact
           ? RefreshIndicator(
               edgeOffset: MediaQuery.paddingOf(context).top + 80,
-              onRefresh: () async => _refresh(),
+              onRefresh: () async => refresh(),
               child: list,
             )
           : !Device.isTv
@@ -323,69 +339,74 @@ class _HomePageState extends State<HomePage> {
                   : KeyedSubtree(key: const ValueKey('home'), child: content),
             ),
           ),
-          // Topo: busca centralizada na tela e recarregar no canto direito,
-          // na mesma linha. Ganha um fundo só depois de rolar.
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: ValueListenableBuilder(
-              valueListenable: _scrolled,
-              builder: (context, scrolled, child) => AnimatedContainer(
-                duration: Motion.medium,
-                height: 92 + MediaQuery.paddingOf(context).top,
-                padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: scrolled
-                        ? [const Color(0xF20B0C10), const Color(0xB30B0C10), const Color(0x000B0C10)]
-                        : [const Color(0x590B0C10), const Color(0x000B0C10), const Color(0x000B0C10)],
+          if (widget.showTopBar)
+            // Topo: busca centralizada na tela e recarregar no canto direito,
+            // na mesma linha. Ganha um fundo só depois de rolar.
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: ValueListenableBuilder(
+                valueListenable: _scrolled,
+                builder: (context, scrolled, child) => AnimatedContainer(
+                  duration: Motion.medium,
+                  height: 92 + MediaQuery.paddingOf(context).top,
+                  padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: scrolled
+                          ? [const Color(0xF2141414), const Color(0xB3141414), const Color(0x00141414)]
+                          : [const Color(0x59141414), const Color(0x00141414), const Color(0x00141414)],
+                    ),
                   ),
+                  child: child,
                 ),
-                child: child,
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Padding(
-                    padding: compact
-                        ? const EdgeInsets.symmetric(horizontal: 16)
-                        : const EdgeInsets.symmetric(horizontal: SideNav.width + 120),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 520),
-                      child: _SearchPill(
-                        controller: _search,
-                        onSubmitted: _submit,
-                        onChanged: _onTyping,
-                        onClear: _clearSearch,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Padding(
+                      padding: compact
+                          ? const EdgeInsets.symmetric(horizontal: 16)
+                          : const EdgeInsets.symmetric(horizontal: SideNav.width + 120),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: SearchField(
+                          controller: _search,
+                          onSubmitted: submit,
+                          onChanged: onTyping,
+                          onClear: clearSearch,
+                        ),
                       ),
                     ),
-                  ),
-                  // Celular em pé: é só puxar a tela para baixo.
-                  if (!compact)
-                    Positioned(
-                      right: 32,
-                      child: _TopIconButton(
-                        icon: Icons.refresh_rounded,
-                        tooltip: 'Recarregar catálogos',
-                        onPressed: catalogs == null ? null : _refresh,
+                    // Celular em pé: é só puxar a tela para baixo.
+                    if (!compact)
+                      Positioned(
+                        right: 32,
+                        child: _TopIconButton(
+                          icon: Icons.refresh_rounded,
+                          tooltip: 'Recarregar catálogos',
+                          onPressed: catalogs == null ? null : refresh,
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 }
 
-/// Recuo das fileiras e do texto do destaque: a barra lateral fica por cima
-/// (no celular em pé não há barra lateral).
-double _insetOf(BuildContext context) => isCompact(context) ? 16 : SideNav.width + 36;
+/// Recuo das fileiras e do texto do destaque. Na TV e no celular deitado, a
+/// barra lateral fica por cima; no computador, alinha com o menu.
+double _insetOf(BuildContext context) => isCompact(context)
+    ? 16
+    : Device.isAndroid
+    ? SideNav.width + 36
+    : 48;
 
 /// Botão redondo translúcido do topo (mesmo estilo da busca).
 class _TopIconButton extends StatelessWidget {
@@ -407,88 +428,6 @@ class _TopIconButton extends StatelessWidget {
           onTap: onPressed,
           child: SizedBox.square(dimension: 48, child: Icon(icon, color: Colors.white)),
         ),
-      ),
-    );
-  }
-}
-
-class _SearchPill extends StatelessWidget {
-  const _SearchPill({
-    required this.controller,
-    required this.onSubmitted,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  final TextEditingController controller;
-  final ValueChanged<String> onSubmitted;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
-
-  /// TV: o campo abriria o teclado só de o foco passar por ele. Então a busca
-  /// é um botão, e o texto é digitado numa janela.
-  Future<void> _askOnTv(BuildContext context) async {
-    final text = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Buscar'),
-        content: SizedBox(
-          width: 420,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            textInputAction: TextInputAction.search,
-            decoration: const InputDecoration(hintText: 'Filme, série ou link'),
-            onSubmitted: (t) => Navigator.pop(context, t),
-          ),
-        ),
-      ),
-    );
-    if (text != null) onSubmitted(text);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (Device.isTv) {
-      return FilledButton.icon(
-        style: FilledButton.styleFrom(
-          backgroundColor: Colors.white.withValues(alpha: 0.14),
-          foregroundColor: Colors.white,
-          minimumSize: const Size(280, 48),
-        ),
-        onPressed: () => _askOnTv(context),
-        icon: const Icon(Icons.search_rounded),
-        label: Text(controller.text.isEmpty ? 'Buscar' : controller.text),
-      );
-    }
-    return TextField(
-      controller: controller,
-      onSubmitted: onSubmitted,
-      onChanged: onChanged,
-      textInputAction: TextInputAction.search,
-      style: const TextStyle(fontSize: 15),
-      decoration: InputDecoration(
-        hintText: 'Buscar ou colar link',
-        hintStyle: const TextStyle(color: Colors.white60),
-        filled: true,
-        fillColor: const Color(0xD9262732),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(26), borderSide: BorderSide.none),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(26),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(26),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
-        ),
-        prefixIcon: const Padding(
-          padding: EdgeInsets.only(left: 18, right: 8),
-          child: Icon(Icons.search_rounded),
-        ),
-        suffixIcon: controller.text.isEmpty
-            ? null
-            : IconButton(tooltip: 'Limpar', onPressed: onClear, icon: const Icon(Icons.close_rounded)),
       ),
     );
   }

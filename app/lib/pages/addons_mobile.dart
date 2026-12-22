@@ -15,12 +15,12 @@ class _MobileAddons extends StatelessWidget {
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
         onPressed: page._installing ? null : page._askUrl,
-        backgroundColor: accent,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF141414),
         icon: page._installing
             ? const SizedBox.square(
                 dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF141414)),
               )
             : const Icon(Icons.add_rounded),
         label: Text(page._installing ? 'Instalando…' : 'Adicionar'),
@@ -31,7 +31,6 @@ class _MobileAddons extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(16, 8 + top, 16, 0),
             sliver: SliverToBoxAdapter(
               child: PageHeader(
-                icon: Icons.extension_rounded,
                 title: 'Addons',
                 subtitle: (addons?.length ?? 0) > 1
                     ? 'Quem está em cima é consultado primeiro. Segure e arraste para mudar a ordem.'
@@ -132,7 +131,7 @@ class _MobileAddonRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: const Color(0xFF17181F),
+        color: const Color(0xFF1E1E1E),
         borderRadius: BorderRadius.circular(20),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

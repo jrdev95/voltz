@@ -1,7 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../util/app_error.dart';
 import '../util/device.dart';
+import '../util/image_size.dart';
 import '../util/disk_image.dart';
 import 'panel.dart';
 
@@ -249,18 +252,24 @@ class NetImage extends StatelessWidget {
     );
     final u = url;
     if (u == null || u.isEmpty) return placeholder;
-    if (!Device.isTv) return _image(u, placeholder);
-    // TV: abre a imagem já no tamanho em que aparece. Menos memória, e a
-    // rolagem não engasga carregando imagens enormes.
+    // Abre a imagem já no tamanho em que aparece. Um fundo em 4K ocupa 33 MB
+    // inteiro, e a rolagem engasga quando ele chega à placa de vídeo.
     return LayoutBuilder(
       builder: (context, box) {
         final scale = MediaQuery.devicePixelRatioOf(context);
         final portrait = box.maxHeight > box.maxWidth;
-        int? pixels(double v) => v.isFinite && v > 0 ? (v * scale).ceil() : null;
+        int? pixels(double v) => !v.isFinite || v <= 0
+            ? null
+            : Device.isTv
+            ? (v * scale).ceil()
+            : decodeSize(v * scale);
+        // Espaço quase quadrado: a imagem deitada é cortada dos lados, então
+        // precisa de mais largura do que aparece.
+        final width = box.maxHeight.isFinite ? math.max(box.maxWidth, box.maxHeight * 16 / 9) : box.maxWidth;
         return _image(
           u,
           placeholder,
-          cacheWidth: portrait ? null : pixels(box.maxWidth),
+          cacheWidth: portrait ? null : pixels(Device.isTv || fit != BoxFit.cover ? box.maxWidth : width),
           cacheHeight: portrait ? pixels(box.maxHeight) : null,
         );
       },
@@ -273,6 +282,7 @@ class NetImage extends StatelessWidget {
       image: provider,
       fit: fit,
       alignment: alignment,
+      gaplessPlayback: true, // ao mudar de tamanho, a antiga fica até a nova abrir
       errorBuilder: (_, _, _) {
         provider.evict(); // tenta de novo quando a imagem reaparecer
         return placeholder;
@@ -314,18 +324,10 @@ String kindLabel(String kind) {
   }
 }
 
-/// Cabeçalho padrão das telas: ícone num bloco com degradê e brilho, título
-/// grande, subtítulo e ações à direita.
+/// Cabeçalho das telas: título, uma linha de explicação e ações à direita.
 class PageHeader extends StatelessWidget {
-  const PageHeader({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    this.trailing,
-  });
+  const PageHeader({super.key, required this.title, required this.subtitle, this.trailing});
 
-  final IconData icon;
   final String title;
   final String subtitle;
   final Widget? trailing;
@@ -364,43 +366,16 @@ class PageHeader extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 36, 0, 28),
+      padding: const EdgeInsets.fromLTRB(0, 24, 0, 24),
       child: Row(
         children: [
-          Container(
-            width: 58,
-            height: 58,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [colors.primary, const Color(0xFF4F8CFF)],
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: colors.primary.withValues(alpha: 0.35),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Icon(icon, color: Colors.white, size: 28),
-          ),
-          const SizedBox(width: 18),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: theme.textTheme.headlineLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                  ),
-                ),
+                Text(title, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text(subtitle, style: theme.textTheme.bodyLarge?.copyWith(color: muted)),
+                Text(subtitle, style: theme.textTheme.bodyMedium?.copyWith(color: muted)),
               ],
             ),
           ),
@@ -435,17 +410,43 @@ class SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    if (!Device.isAndroid && !isCompact(context)) {
+      // Computador: sem cartão em volta; o espaço separa as seções.
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 40),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                ?trailing,
+              ],
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                subtitle!,
+                style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant, height: 1.4),
+              ),
+            ],
+            const SizedBox(height: 16),
+            child,
+          ],
+        ),
+      );
+    }
     return Container(
       margin: const EdgeInsets.only(bottom: 18),
       padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Colors.white.withValues(alpha: 0.045), Colors.white.withValues(alpha: 0.02)],
-        ),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+        color: Colors.white.withValues(alpha: 0.05),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -457,7 +458,7 @@ class SectionCard extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.16),
+                  color: Colors.white.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(icon, size: 20, color: colors.primary),
@@ -493,8 +494,11 @@ class SectionCard extends StatelessWidget {
   }
 }
 
+/// Cantos: retos no computador, macios onde se toca ou se vê de longe.
+double corner(double soft) => Device.isAndroid ? soft : 8;
+
 /// Largura máxima e margens padrão das telas de conteúdo (Addons, Trackers,
-/// Painel, Ajustes), com um brilho suave da cor do app no topo.
+/// Painel, Ajustes).
 class PageBody extends StatefulWidget {
   const PageBody({super.key, required this.children, this.maxWidth = 960});
 
@@ -521,42 +525,11 @@ class _PageBodyState extends State<PageBody> {
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
     return Stack(
       children: [
-        // Brilho decorativo (não recebe toques).
-        Positioned(
-          top: -220,
-          left: -120,
-          child: IgnorePointer(
-            child: Container(
-              width: 620,
-              height: 520,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: [primary.withValues(alpha: 0.16), primary.withValues(alpha: 0)],
-                ),
-              ),
-            ),
-          ),
-        ),
-        Positioned(
-          top: -260,
-          right: -160,
-          child: IgnorePointer(
-            child: Container(
-              width: 560,
-              height: 480,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(colors: [Color(0x1F4F8CFF), Color(0x004F8CFF)]),
-              ),
-            ),
-          ),
-        ),
         Align(
-          alignment: Alignment.topCenter,
+          // Computador: alinhado com o menu.
+          alignment: Device.isAndroid ? Alignment.topCenter : Alignment.topLeft,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: widget.maxWidth),
             child: NotificationListener<ScrollNotification>(
@@ -565,7 +538,7 @@ class _PageBodyState extends State<PageBody> {
                 // Soma a barra de status do celular (zero no computador).
                 padding: isCompact(context)
                     ? EdgeInsets.fromLTRB(16, 8 + MediaQuery.paddingOf(context).top, 16, 32)
-                    : EdgeInsets.fromLTRB(40, 8 + MediaQuery.paddingOf(context).top, 40, 48),
+                    : EdgeInsets.fromLTRB(48, 8 + MediaQuery.paddingOf(context).top, 48, 48),
                 children: widget.children,
               ),
             ),
@@ -588,7 +561,7 @@ class _PageBodyState extends State<PageBody> {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Color(0xF20B0C10), Color(0xE60B0C10), Color(0x000B0C10)],
+                      colors: [Color(0xF2141414), Color(0xE6141414), Color(0x00141414)],
                       stops: [0, 0.7, 1],
                     ),
                   ),

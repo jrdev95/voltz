@@ -5,7 +5,6 @@ import '../util/device.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
 import '../widgets/panel.dart';
-import '../widgets/side_nav.dart' show accent;
 
 /// Painel: como as reproduções estão indo neste aparelho — quanto demora para
 /// começar, se trava, velocidade e pares — e a lista das últimas sessões.
@@ -55,8 +54,7 @@ class _DashboardPageState extends State<DashboardPage> {
         maxWidth: 1080,
         children: [
           PageHeader(
-            icon: Icons.insights_rounded,
-            title: 'Painel',
+            title: Device.isAndroid || isCompact(context) ? 'Painel' : 'Estatísticas',
             subtitle: s.sessions == 0
                 ? 'As estatísticas aparecem depois que você assistir algo'
                 : 'Últimas ${s.sessions} reproduções ${Device.here}',
@@ -192,16 +190,16 @@ class _Stat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = good == true ? const Color(0xFF3DDC84) : accent;
+    final color = good == true ? const Color(0xFF3DDC84) : Colors.white70;
     final muted = theme.colorScheme.onSurfaceVariant;
     final number = Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800));
     final about = Text(hint, style: theme.textTheme.bodySmall?.copyWith(color: muted));
-    if (isCompact(context)) {
+    if (isCompact(context) || !Device.isAndroid) {
       return Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainer,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(corner(20)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

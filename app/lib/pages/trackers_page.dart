@@ -85,7 +85,6 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
       body: PageBody(
         children: [
           PageHeader(
-            icon: Icons.hub_rounded,
             title: 'Trackers',
             subtitle: lastSuccess == null
                 ? 'Listas públicas que ajudam a achar mais pares'
@@ -134,7 +133,7 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
             const SectionCard(
               icon: Icons.tune_rounded,
               title: 'Trackers por vídeo',
-              subtitle: 'Quantos trackers do Voltz entram em cada vídeo, além dos do addon.',
+              subtitle: 'Quantos trackers do Voltz Cine entram em cada vídeo, além dos do addon.',
               child: _PresetPicker(),
             ),
             SectionCard(
@@ -294,18 +293,8 @@ class _StatTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        color: highlight ? null : Colors.white.withValues(alpha: 0.04),
-        border: Border.all(
-          color: highlight ? colors.primary.withValues(alpha: 0.45) : Colors.white.withValues(alpha: 0.07),
-        ),
-        gradient: highlight
-            ? LinearGradient(
-                colors: [colors.primary.withValues(alpha: 0.35), colors.primary.withValues(alpha: 0.12)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              )
-            : null,
+        borderRadius: BorderRadius.circular(corner(20)),
+        color: Colors.white.withValues(alpha: highlight ? 0.12 : 0.05),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -527,7 +516,7 @@ class _Footer extends StatelessWidget {
         ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Column(
       children: [
-        Text('Voltz ${core.appVersion()}', style: style),
+        Text('Voltz Cine ${core.appVersion()}', style: style),
         SelectableText(core.dataDir(), style: style),
       ],
     );

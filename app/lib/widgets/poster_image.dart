@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../util/device.dart';
 import '../util/disk_image.dart';
+import '../util/image_size.dart';
 import 'common.dart' show Motion;
 
 /// Capa de cantos redondos, desenhada numa operação só. O caminho
@@ -41,17 +42,22 @@ class _PosterImageState extends State<PosterImage> with SingleTickerProviderStat
     setState(() {});
   }
 
-  /// Na TV, pede a imagem já na altura em que aparece. Nos outros, no tamanho
-  /// original: a capa muda de tamanho no voo até a página do título.
+  int _height = 0;
+
+  /// Pede a imagem na altura em que aparece. Fora da TV, a capa cresce no voo
+  /// até a página do título: só pede de novo quando passa de um degrau.
   void _resolve(Size size) {
-    if (_size != null && (size == _size || !Device.isTv)) return;
+    if (size == _size) return;
+    final pixels = size.height * MediaQuery.devicePixelRatioOf(context);
+    final height = Device.isTv ? pixels.ceil() : decodeSize(pixels);
+    if (_size != null && !Device.isTv && height <= _height) return;
     _size = size;
+    _height = height;
     _stream?.removeListener(_listener);
     _stream = null;
     final url = widget.url;
     if (url == null || url.isEmpty) return;
-    final height = (size.height * MediaQuery.devicePixelRatioOf(context)).ceil();
-    final ImageProvider provider = Device.isTv ? ResizeImage(DiskImage(url), height: height) : DiskImage(url);
+    final provider = ResizeImage(DiskImage(url), height: height);
     _provider = provider;
     final stream = _stream = provider.resolve(createLocalImageConfiguration(context));
     _resolving = true;
@@ -102,7 +108,7 @@ class _PosterPainter extends CustomPainter {
     final img = image;
     // Fundo só enquanto a imagem não cobre tudo.
     if (img == null || fade.value < 1) {
-      canvas.drawRRect(shape, Paint()..color = const Color(0xFF1D1E27));
+      canvas.drawRRect(shape, Paint()..color = const Color(0xFF262626));
     }
     if (img != null) {
       // Cobre a área toda, centralizada (como BoxFit.cover).

@@ -8,7 +8,6 @@ import '../util/device.dart';
 import '../util/tv.dart';
 import 'catalog_row_view.dart';
 import 'common.dart';
-import 'side_nav.dart' show accent;
 
 /// Destaque no topo da tela inicial, em tela cheia: fundo grande, logo do
 /// título, ano/duração/gêneros, sinopse e botões. Troca sozinho; embaixo à
@@ -128,14 +127,19 @@ class _FeaturedBannerState extends State<FeaturedBanner> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          AnimatedSwitcher(
-            duration: Device.isTv ? Motion.medium : Motion.slow,
-            switchInCurve: Motion.curve,
-            child: NetImage(
-              key: ValueKey(item.id),
-              url: detail?.background ?? item.background,
-              alignment: Alignment.topCenter,
-              icon: Icons.image,
+          // Termina antes do fim: a última faixa é só o fundo sólido. Encostada
+          // na borda, a imagem vazava numa linha fina ao rolar.
+          Positioned.fill(
+            bottom: 8,
+            child: AnimatedSwitcher(
+              duration: Device.isTv ? Motion.medium : Motion.slow,
+              switchInCurve: Motion.curve,
+              child: NetImage(
+                key: ValueKey(item.id),
+                url: detail?.background ?? item.background,
+                alignment: Alignment.topCenter,
+                icon: Icons.image,
+              ),
             ),
           ),
           // Escurece à esquerda (texto) e embaixo (fileiras).
@@ -209,15 +213,18 @@ class _FeaturedBannerState extends State<FeaturedBanner> {
             Positioned(
               right: 40,
               bottom: widget.bottomInset,
-              child: _Pager(
-                count: widget.items.length,
-                index: _index,
-                clock: _clock,
-                paused: _paused,
-                onPrev: () => _go(-1),
-                onNext: () => _go(1),
-                onJump: _jump,
-                onTogglePause: _togglePause,
+              // Separado: as barrinhas avançam sem repintar o destaque.
+              child: RepaintBoundary(
+                child: _Pager(
+                  count: widget.items.length,
+                  index: _index,
+                  clock: _clock,
+                  paused: _paused,
+                  onPrev: () => _go(-1),
+                  onNext: () => _go(1),
+                  onJump: _jump,
+                  onTogglePause: _togglePause,
+                ),
               ),
             ),
         ],
@@ -240,7 +247,10 @@ class _Info extends StatelessWidget {
       item.name,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.displayMedium?.copyWith(fontWeight: FontWeight.w900, height: 1.05),
+      style: (Device.isAndroid ? theme.textTheme.displayMedium : theme.textTheme.displaySmall)?.copyWith(
+        fontWeight: FontWeight.w800,
+        height: 1.05,
+      ),
     );
     final year = d?.releaseInfo ?? item.releaseInfo;
     final bold = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800);
@@ -307,11 +317,8 @@ class _Buttons extends StatelessWidget {
         FilledButton.icon(
           autofocus: Device.isTv,
           style: FilledButton.styleFrom(
-            backgroundColor: accent,
-            foregroundColor: Colors.white,
-            minimumSize: const Size(0, 54),
+            minimumSize: Size(0, Device.isAndroid ? 54 : 48),
             padding: const EdgeInsets.symmetric(horizontal: 28),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
             textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           onPressed: onWatch,
@@ -319,7 +326,8 @@ class _Buttons extends StatelessWidget {
           label: const Text('Assistir'),
         ),
         const SizedBox(width: 12),
-        _RoundButton(icon: Icons.info_outline_rounded, tooltip: 'Detalhes', onPressed: onWatch),
+        if (Device.isAndroid)
+          _RoundButton(icon: Icons.info_outline_rounded, tooltip: 'Detalhes', onPressed: onWatch),
       ],
     );
   }
@@ -338,7 +346,7 @@ class _RoundButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: Colors.white.withValues(alpha: 0.12),
+        color: Colors.white.withValues(alpha: Device.isAndroid ? 0.12 : 0),
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),

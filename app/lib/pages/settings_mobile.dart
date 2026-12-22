@@ -7,30 +7,18 @@ class _MobileSettings extends StatelessWidget {
 
   final _SettingsPageState page;
 
-  /// "Sem limite", "512 KB/s" ou "2 MB/s".
-  static String _speed(int kib) => kib == 0
-      ? 'Sem limite'
-      : kib % 1024 == 0
-      ? '${kib ~/ 1024} MB/s'
-      : '$kib KB/s';
-
   @override
   Widget build(BuildContext context) {
     final storage = page._storage;
-    final theme = Theme.of(context);
     return Scaffold(
       body: PageBody(
         children: [
-          const PageHeader(
-            icon: Icons.settings_rounded,
-            title: 'Ajustes',
-            subtitle: 'As mudanças são salvas na hora',
-          ),
+          const PageHeader(title: 'Ajustes', subtitle: 'As mudanças são salvas na hora'),
           if (page._needsRestart)
             Padding(
               padding: const EdgeInsets.only(bottom: 24),
               child: Material(
-                color: theme.colorScheme.tertiaryContainer,
+                color: Colors.white.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(20),
                 child: const ListTile(
                   leading: Icon(Icons.restart_alt_rounded),
@@ -72,19 +60,19 @@ class _MobileSettings extends StatelessWidget {
                 icon: Icons.download_rounded,
                 title: 'Limite de download',
                 value: _speed(page._saved.downloadLimitKib),
-                onTap: () => _pickSpeed(context, 'Limite de download', page._download),
+                onTap: () => page._pickSpeed(context, 'Limite de download', page._download),
               ),
               SettingRow(
                 icon: Icons.upload_rounded,
                 title: 'Limite de envio',
                 value: _speed(page._saved.uploadLimitKib),
-                onTap: () => _pickSpeed(context, 'Limite de envio', page._upload),
+                onTap: () => page._pickSpeed(context, 'Limite de envio', page._upload),
               ),
               SettingRow(
                 icon: Icons.groups_rounded,
                 title: 'Pares por vídeo',
                 value: '${page._peers.round()}',
-                onTap: () => _pickPeers(context),
+                onTap: () => page._pickPeers(context),
               ),
               SettingRow.toggle(
                 icon: Icons.swap_calls_rounded,
@@ -104,12 +92,12 @@ class _MobileSettings extends StatelessWidget {
                 icon: Icons.settings_ethernet_rounded,
                 title: 'Porta BitTorrent',
                 value: page._saved.listenPort == 0 ? 'Aleatória' : '${page._saved.listenPort}',
-                onTap: () => _editPort(context),
+                onTap: () => page._editPort(context),
               ),
               SettingRow(
                 icon: Icons.settings_backup_restore_rounded,
                 title: 'Restaurar padrão',
-                onTap: () => _confirmRestore(context),
+                onTap: () => page._confirmRestore(context),
               ),
             ],
           ),
@@ -131,7 +119,7 @@ class _MobileSettings extends StatelessWidget {
                   icon: Icons.folder_rounded,
                   title: 'Pasta do cache',
                   subtitle: storage?.cachePath,
-                  onTap: () => _editFolder(context),
+                  onTap: () => page._editFolder(context),
                 ),
             ],
           ),
@@ -144,14 +132,23 @@ class _MobileSettings extends StatelessWidget {
             ],
           ),
           SettingGroup(
-            title: 'Sobre o Voltz',
+            title: 'Sobre o Voltz Cine',
             children: [
               SettingRow(
                 icon: Icons.system_update_rounded,
-                title: 'Procurar atualização',
-                value: core.appVersion(),
+                title: 'Procurar agora',
+                subtitle: 'Você está na versão ${core.appVersion()}',
                 busy: page._checkingUpdate,
                 onTap: page._checkUpdate,
+              ),
+              ValueListenableBuilder(
+                valueListenable: updateMode,
+                builder: (context, mode, _) => SettingRow(
+                  icon: Icons.update_rounded,
+                  title: 'Procurar atualizações',
+                  value: mode.label,
+                  onTap: () => pickUpdateMode(context),
+                ),
               ),
               if (!Device.isAndroid)
                 ValueListenableBuilder(
@@ -179,108 +176,6 @@ class _MobileSettings extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  Future<void> _pickSpeed(BuildContext context, String title, TextEditingController field) async {
-    final now = page._int(field);
-    const choices = [0, 256, 512, 1024, 2048, 5120, 10240];
-    final picked = await showOptions<int>(
-      context,
-      title: title,
-      options: [
-        for (final v in choices) AppOption(v, _speed(v), selected: v == now),
-        AppOption(
-          -1,
-          choices.contains(now) ? 'Outro valor…' : 'Outro valor (${_speed(now)})',
-          selected: !choices.contains(now),
-        ),
-      ],
-    );
-    if (picked == null) return;
-    if (picked >= 0) return page._change(() => field.text = '$picked');
-    if (!context.mounted) return;
-    final typed = await _askText(
-      context,
-      title: title,
-      label: 'KB por segundo',
-      initial: '$now',
-      number: true,
-    );
-    if (typed != null) page._change(() => field.text = '${int.tryParse(typed) ?? 0}');
-  }
-
-  Future<void> _pickPeers(BuildContext context) async {
-    var peers = page._peers;
-    final picked = await showPanel<double>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setSheet) => AppPanel(
-          title: Text('Pares por vídeo: ${peers.round()}'),
-          content: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Mais pares dão mais reserva para trocar os lentos, mas abrem mais conexões. '
-                'Roteadores simples podem engasgar acima de 300.',
-              ),
-              const SizedBox(height: 16),
-              Slider(
-                value: peers,
-                min: 20,
-                max: 500,
-                divisions: 48,
-                onChanged: (v) => setSheet(() => peers = v),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.pop(context, peers), child: const Text('Usar')),
-          ],
-        ),
-      ),
-    );
-    if (picked != null) page._change(() => page._peers = picked);
-  }
-
-  Future<void> _editPort(BuildContext context) async {
-    final typed = await _askText(
-      context,
-      title: 'Porta BitTorrent',
-      label: 'Porta (0 = aleatória)',
-      help: 'Fixe uma só se você abriu essa porta no roteador.',
-      initial: page._port.text,
-      number: true,
-    );
-    if (typed != null) page._change(() => page._port.text = '${int.tryParse(typed) ?? 0}');
-  }
-
-  Future<void> _editFolder(BuildContext context) async {
-    final typed = await _askText(
-      context,
-      title: 'Pasta do cache',
-      label: r'Vazio = pasta do app. Ex.: D:\Videos',
-      help: 'O app usa uma subpasta própria e só apaga o que está nela.',
-      initial: page._cacheDir.text,
-    );
-    if (typed != null) page._change(() => page._cacheDir.text = typed);
-  }
-
-  Future<void> _confirmRestore(BuildContext context) async {
-    final ok = await showPanel<bool>(
-      context: context,
-      builder: (context) => AppPanel(
-        title: const Text('Restaurar os ajustes de rede?'),
-        content: const Text('Limites, pares, uTP, porta e pasta do cache voltam ao padrão.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Restaurar')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    page._restoreDefaults();
-    await page._autoSave();
   }
 }
 

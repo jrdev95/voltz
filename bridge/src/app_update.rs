@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{bail, Context};
 use serde::Deserialize;
@@ -23,7 +23,6 @@ pub(crate) const CURRENT: &str = env!("VOLTZ_VERSION");
 const RELEASES: &str = "https://github.com/jrdev95/voltz/releases";
 const MAX_MANIFEST: usize = 64 << 10;
 const MAX_FILE: u64 = 400 << 20;
-const SNOOZE: Duration = Duration::from_secs(24 * 3600);
 
 /// Nome deste sistema no `update.json`.
 const TARGET: &str = if cfg!(all(target_os = "android", target_arch = "aarch64")) {
@@ -229,31 +228,6 @@ async fn matches(path: &Path, file: &UpdateFile) -> bool {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-fn snooze_file() -> PathBuf {
-    crate::state::data_dir().join("atualizar-depois.txt")
-}
-
-pub(crate) async fn snooze(version: &str) -> anyhow::Result<()> {
-    let until = now() + SNOOZE.as_secs();
-    Ok(tokio::fs::write(snooze_file(), format!("{version} {until}")).await?)
-}
-
-pub(crate) async fn snoozed(version: &str) -> bool {
-    let text = tokio::fs::read_to_string(snooze_file())
-        .await
-        .unwrap_or_default();
-    let (v, until) = text.split_once(' ').unwrap_or_default();
-    let until: u64 = until.trim().parse().unwrap_or(0);
-    // Relógio atrasado não pode adiar para sempre.
-    v == version && now() < until && until <= now() + SNOOZE.as_secs()
 }
 
 #[cfg(test)]

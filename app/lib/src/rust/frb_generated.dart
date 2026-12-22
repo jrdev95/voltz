@@ -76,7 +76,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
                   String get codegenVersion => '2.13.0';
 
                   @override
-                  int get rustContentHash => -606319573;
+                  int get rustContentHash => 60389340;
 
                   static const kDefaultExternalLibraryLoaderConfig = ExternalLibraryLoaderConfig(
                     stem: 'rust_lib_app',
@@ -98,7 +98,7 @@ String crateApiAppAppVersion();
 
 Future<CatalogRow> crateApiCatalogCatalogRow({required String addonId , required String kind , required String catalogId , required bool refresh });
 
-Future<AppUpdate?> crateApiUpdateCheckAppUpdate({required bool manual });
+Future<AppUpdate?> crateApiUpdateCheckAppUpdate();
 
 Future<void> crateApiSettingsClearPeerCache();
 
@@ -155,8 +155,6 @@ Future<SaveResult> crateApiSettingsSetEngineSettings({required EngineSettings se
 Future<void> crateApiSourcesSetProbeSources({required bool enabled });
 
 Future<void> crateApiPlayerSetTrackerPreset({required String preset });
-
-Future<void> crateApiUpdateSnoozeAppUpdate({required String version });
 
 Future<String> crateApiPlayerStartStream({required String infoHash , int? fileIdx , required List<String> sources , String? name });
 
@@ -312,10 +310,10 @@ sse_encode_bool(refresh, serializer);
         );
         
 
-@override Future<AppUpdate?> crateApiUpdateCheckAppUpdate({required bool manual })  { return handler.executeNormal(NormalTask(
+@override Future<AppUpdate?> crateApiUpdateCheckAppUpdate()  { return handler.executeNormal(NormalTask(
             callFfi: (port_) {
               
-            final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_bool(manual, serializer);
+            final serializer = SseSerializer(generalizedFrbRustBinding);
             pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 6, port: port_);
             
             },
@@ -326,14 +324,14 @@ sse_encode_bool(refresh, serializer);
         )
         ,
             constMeta: kCrateApiUpdateCheckAppUpdateConstMeta,
-            argValues: [manual],
+            argValues: [],
             apiImpl: this,
         )); }
 
 
         TaskConstMeta get kCrateApiUpdateCheckAppUpdateConstMeta => const TaskConstMeta(
             debugName: "check_app_update",
-            argNames: ["manual"],
+            argNames: [],
         );
         
 
@@ -1045,31 +1043,6 @@ sse_encode_i_64(seekAvgMs, serializer);
         );
         
 
-@override Future<void> crateApiUpdateSnoozeAppUpdate({required String version })  { return handler.executeNormal(NormalTask(
-            callFfi: (port_) {
-              
-            final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_String(version, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35, port: port_);
-            
-            },
-            codec: 
-        SseCodec(
-          decodeSuccessData: sse_decode_unit,
-          decodeErrorData: sse_decode_AnyhowException,
-        )
-        ,
-            constMeta: kCrateApiUpdateSnoozeAppUpdateConstMeta,
-            argValues: [version],
-            apiImpl: this,
-        )); }
-
-
-        TaskConstMeta get kCrateApiUpdateSnoozeAppUpdateConstMeta => const TaskConstMeta(
-            debugName: "snooze_app_update",
-            argNames: ["version"],
-        );
-        
-
 @override Future<String> crateApiPlayerStartStream({required String infoHash , int? fileIdx , required List<String> sources , String? name })  { return handler.executeNormal(NormalTask(
             callFfi: (port_) {
               
@@ -1077,7 +1050,7 @@ sse_encode_i_64(seekAvgMs, serializer);
 sse_encode_opt_box_autoadd_u_32(fileIdx, serializer);
 sse_encode_list_String(sources, serializer);
 sse_encode_opt_String(name, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35, port: port_);
             
             },
             codec: 
@@ -1102,7 +1075,7 @@ sse_encode_opt_String(name, serializer);
             callFfi: (port_) {
               
             final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_String(hash, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36, port: port_);
             
             },
             codec: 
@@ -1127,7 +1100,7 @@ sse_encode_opt_String(name, serializer);
             callFfi: (port_) {
               
             final serializer = SseSerializer(generalizedFrbRustBinding);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37, port: port_);
             
             },
             codec: 
@@ -1152,7 +1125,7 @@ sse_encode_opt_String(name, serializer);
             callFfi: (port_) {
               
             final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_String(hash, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38, port: port_);
             
             },
             codec: 
@@ -1178,7 +1151,7 @@ sse_encode_opt_String(name, serializer);
               
             final serializer = SseSerializer(generalizedFrbRustBinding);sse_encode_String(kind, serializer);
 sse_encode_String(id, serializer);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39, port: port_);
             
             },
             codec: 
@@ -1203,7 +1176,7 @@ sse_encode_String(id, serializer);
             callFfi: (port_) {
               
             final serializer = SseSerializer(generalizedFrbRustBinding);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40, port: port_);
             
             },
             codec: 
@@ -1228,7 +1201,7 @@ sse_encode_String(id, serializer);
             callFfi: (port_) {
               
             final serializer = SseSerializer(generalizedFrbRustBinding);
-            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42, port: port_);
+            pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41, port: port_);
             
             },
             codec: 

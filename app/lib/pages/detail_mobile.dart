@@ -34,7 +34,7 @@ class _MobileDetail extends StatelessWidget {
             child: IconButton(
               tooltip: 'Voltar',
               style: IconButton.styleFrom(
-                backgroundColor: const Color(0x990B0C10),
+                backgroundColor: const Color(0x99141414),
                 foregroundColor: Colors.white,
                 minimumSize: const Size.square(48),
               ),
@@ -193,12 +193,12 @@ class _MobileDetail extends StatelessWidget {
                   showCheckmark: false,
                   label: Text(s == 0 ? 'Especiais' : 'Temporada $s'),
                   labelStyle: TextStyle(
-                    color: on ? Colors.white : Colors.white70,
+                    color: on ? const Color(0xFF141414) : Colors.white70,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                  selectedColor: accent,
+                  selectedColor: Colors.white,
                   backgroundColor: Colors.white.withValues(alpha: 0.08),
                   side: BorderSide.none,
                   shape: const StadiumBorder(),
@@ -257,7 +257,7 @@ class _MobileActions extends StatelessWidget {
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF101118),
+        color: const Color(0xFF1A1A1A),
         border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
       ),
       child: SafeArea(
@@ -284,8 +284,6 @@ class _MobileActions extends StatelessWidget {
                   Expanded(
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: Colors.white,
                         minimumSize: const Size(0, 52),
                         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                       ),

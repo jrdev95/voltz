@@ -10,11 +10,11 @@
 [Setup]
 ; O AppId identifica o app nas atualizações: não mude depois de distribuir.
 AppId={{6F0E6D1B-93C4-4E0B-9D55-7A41C2B8E3F0}
-AppName=Voltz
+AppName=Voltz Cine
 AppVersion={#AppVersion}
-AppPublisher=Voltz
+AppPublisher=Voltz Cine
 DefaultDirName={autopf}\Voltz
-DefaultGroupName=Voltz
+DefaultGroupName=Voltz Cine
 DisableProgramGroupPage=yes
 ; Instala só para o usuário atual: não pede senha de administrador.
 PrivilegesRequired=lowest
@@ -40,16 +40,19 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [InstallDelete]
 ; Arquivos da versão anterior que a nova pode não ter mais.
 Type: filesandordirs; Name: "{app}\data"
+; Atalhos com o nome antigo (o app se chamava só Voltz).
+Type: files; Name: "{group}\Voltz.lnk"
+Type: files; Name: "{autodesktop}\Voltz.lnk"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Voltz"; Filename: "{app}\Voltz.exe"
-Name: "{autodesktop}\Voltz"; Filename: "{app}\Voltz.exe"; Tasks: desktopicon
+Name: "{group}\Voltz Cine"; Filename: "{app}\Voltz.exe"
+Name: "{autodesktop}\Voltz Cine"; Filename: "{app}\Voltz.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Voltz.exe"; Description: "{cm:LaunchProgram,Voltz}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Voltz.exe"; Description: "{cm:LaunchProgram,Voltz Cine}"; Flags: nowait postinstall skipifsilent
 ; Atualização pelo próprio app (/SILENT /RELAUNCH=1): abre o Voltz de novo no fim.
 Filename: "{app}\Voltz.exe"; Flags: nowait; Check: Relaunch
 
@@ -69,7 +72,7 @@ begin
   if not DirExists(Dir) then
     Exit;
   { Padrão "Não": sem resposta (ou desinstalação silenciosa), os dados ficam. }
-  if SuppressibleMsgBox('Apagar também seus dados do Voltz?' + #13#10#13#10 +
+  if SuppressibleMsgBox('Apagar também seus dados do Voltz Cine?' + #13#10#13#10 +
      'Continuar assistindo, addons, trackers, ajustes e cache de vídeo.',
      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
     DelTree(Dir, True, True, True);

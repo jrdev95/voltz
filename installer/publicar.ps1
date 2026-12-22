@@ -96,11 +96,11 @@ try {
     Run 'git' @('push', 'origin', 'HEAD')
     # Rascunho primeiro: os apps só enxergam a versão com todos os arquivos lá.
     $branch = (& git rev-parse HEAD).Trim()
-    Run 'gh' (@('release', 'create', $tag) + $upload + @('--repo', $repo, '--target', $branch, '--title', "Voltz $Versao", '--notes-file', $notes, '--draft'))
+    Run 'gh' (@('release', 'create', $tag) + $upload + @('--repo', $repo, '--target', $branch, '--title', "Voltz Cine $Versao", '--notes-file', $notes, '--draft'))
     Run 'gh' @('release', 'edit', $tag, '--repo', $repo, '--draft=false', '--latest')
 } catch {
     if (-not $published) { [IO.File]::WriteAllText($pubspec, $old, $utf8) }
     throw
 }
 Write-Host ''
-Write-Host "Voltz $Versao publicado: https://github.com/$repo/releases/tag/$tag" -ForegroundColor Green
+Write-Host "Voltz Cine $Versao publicado: https://github.com/$repo/releases/tag/$tag" -ForegroundColor Green

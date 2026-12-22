@@ -5,9 +5,10 @@ import 'dart:ui' show PathMetric;
 import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent, KeyEvent;
 import 'package:material_ui/material_ui.dart';
 
-import 'side_nav.dart' show accent, accentBlue;
+import 'side_nav.dart' show accent;
+import 'voltz_mark.dart';
 
-/// Abertura do app: o raio é traçado, acende com um clarão, o nome aparece e a
+/// Abertura do app: o V é traçado, o raio o corta num clarão, o nome aparece e a
 /// tela se abre. O app já carrega por baixo, então isto não atrasa nada.
 /// Clique, toque ou qualquer tecla pula.
 class Intro extends StatefulWidget {
@@ -20,7 +21,7 @@ class Intro extends StatefulWidget {
 }
 
 class _IntroState extends State<Intro> with TickerProviderStateMixin {
-  static const _name = 'Voltz';
+  static const _name = 'Voltz Cine';
 
   late final _show = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
   late final _leave = AnimationController(vsync: this, duration: const Duration(milliseconds: 450));
@@ -92,14 +93,14 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin {
                 opacity: ReverseAnimation(_open),
                 // Material: sem ele o texto sairia com o estilo de erro do Flutter.
                 child: Material(
-                  color: const Color(0xFF0B0C10),
+                  color: const Color(0xFF141414),
                   child: ScaleTransition(
                     scale: Tween(begin: 1.0, end: 1.25).animate(_open),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         // O clarão passa dos limites da caixa: não há recorte aqui.
-                        CustomPaint(size: const Size.square(132), painter: _BoltPainter(_show)),
+                        CustomPaint(size: const Size.square(132), painter: _MarkPainter(_show)),
                         const SizedBox(height: 28),
                         AnimatedBuilder(animation: _show, builder: (context, _) => _wordmark()),
                       ],
@@ -120,19 +121,19 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin {
         for (var i = 0; i < _name.length; i++)
           Builder(
             builder: (context) {
-              final t = _part(_show.value, 0.42 + i * 0.045, 0.66 + i * 0.045, Curves.easeOutCubic);
+              final t = _part(_show.value, 0.42 + i * 0.024, 0.66 + i * 0.024, Curves.easeOutCubic);
               return Opacity(
                 opacity: t,
                 child: Transform.translate(
                   offset: Offset(0, 18 * (1 - t)),
                   child: Text(
                     _name[i],
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 46,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.5,
+                      fontWeight: i < 5 ? FontWeight.w800 : FontWeight.w400,
+                      letterSpacing: 0.5,
                       height: 1.1,
-                      color: Colors.white,
+                      color: i < 5 ? Colors.white : accent,
                     ),
                   ),
                 ),
@@ -148,21 +149,12 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin {
 double _part(double t, double begin, double end, [Curve curve = Curves.linear]) =>
     curve.transform(((t - begin) / (end - begin)).clamp(0.0, 1.0));
 
-class _BoltPainter extends CustomPainter {
-  _BoltPainter(this.animation) : super(repaint: animation);
+class _MarkPainter extends CustomPainter {
+  _MarkPainter(this.animation) : super(repaint: animation);
 
   final Animation<double> animation;
 
-  /// O mesmo raio do ícone do app, numa grade de 108.
-  static final Path _bolt = Path()
-    ..moveTo(57.5, 22)
-    ..lineTo(33, 60)
-    ..lineTo(51, 60)
-    ..lineTo(46.5, 86)
-    ..lineTo(75, 46)
-    ..lineTo(55.5, 46)
-    ..close();
-  static final PathMetric _outline = _bolt.computeMetrics().first;
+  static final PathMetric _outline = VoltzShape.whole.computeMetrics().first;
   static const Rect _tile = Rect.fromLTWH(4, 4, 100, 100);
 
   @override
@@ -187,9 +179,9 @@ class _BoltPainter extends CustomPainter {
         Paint()
           ..shader = RadialGradient(
             colors: [
-              accent.withValues(alpha: 0.6 * flash),
-              accentBlue.withValues(alpha: 0.2 * flash),
-              accentBlue.withValues(alpha: 0),
+              accent.withValues(alpha: 0.35 * flash),
+              accent.withValues(alpha: 0.08 * flash),
+              accent.withValues(alpha: 0),
             ],
             stops: const [0, 0.45, 1],
           ).createShader(Rect.fromCircle(center: center, radius: radius)),
@@ -205,7 +197,7 @@ class _BoltPainter extends CustomPainter {
       );
     }
 
-    // O quadrado do ícone cresce atrás do raio quando ele acende.
+    // O quadrado do ícone cresce atrás do símbolo quando ele acende.
     if (fill > 0) {
       canvas.save();
       canvas.translate(center.dx, center.dy);
@@ -213,45 +205,36 @@ class _BoltPainter extends CustomPainter {
       canvas.translate(-center.dx, -center.dy);
       canvas.drawRRect(
         RRect.fromRectAndRadius(_tile, const Radius.circular(24)),
-        Paint()
-          ..shader = LinearGradient(
-            colors: [
-              accent.withValues(alpha: fill),
-              accentBlue.withValues(alpha: fill),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ).createShader(_tile),
+        Paint()..color = const Color(0xFF1A1C19).withValues(alpha: fill),
       );
       canvas.restore();
-      canvas.drawPath(_bolt, Paint()..color = Colors.white.withValues(alpha: fill));
+      canvas.drawPath(VoltzShape.mark, Paint()..color = accent.withValues(alpha: fill));
     }
 
-    // Traço do raio: brilho largo por baixo, linha branca por cima.
-    if (trace > 0) {
+    // Traço do V: brilho largo por baixo, linha fina por cima. Some quando
+    // ele acende, para o raio aparecer vazado.
+    if (trace > 0 && fill < 1) {
       final path = _outline.extractPath(0, _outline.length * trace);
       final line = Paint()
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
-      if (fill < 1) {
-        canvas.drawPath(
-          path,
-          line
-            ..strokeWidth = 9
-            ..color = accent.withValues(alpha: 0.35 * (1 - fill)),
-        );
-      }
+      canvas.drawPath(
+        path,
+        line
+          ..strokeWidth = 9
+          ..color = accent.withValues(alpha: 0.35 * (1 - fill)),
+      );
       canvas.drawPath(
         path,
         line
           ..strokeWidth = 3
-          ..color = Colors.white,
+          ..color = accent.withValues(alpha: 1 - fill),
       );
     }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_BoltPainter old) => old.animation != animation;
+  bool shouldRepaint(_MarkPainter old) => old.animation != animation;
 }

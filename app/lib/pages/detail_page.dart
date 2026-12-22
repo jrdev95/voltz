@@ -240,7 +240,7 @@ class _DetailPageState extends State<DetailPage> {
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      backgroundColor: const Color(0xFF15161D),
+      backgroundColor: const Color(0xFF1C1C1C),
       builder: (context) => SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.86,
         child: ListenableBuilder(
@@ -254,8 +254,6 @@ class _DetailPageState extends State<DetailPage> {
                   padding: EdgeInsets.fromLTRB(16, 8, 16, 12 + MediaQuery.paddingOf(context).bottom),
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: accent,
-                      foregroundColor: Colors.white,
                       minimumSize: const Size.fromHeight(52),
                       textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                     ),
@@ -878,8 +876,8 @@ class _SortToggle extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
-            color: best ? accent.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.08),
-            border: Border.all(color: best ? accent.withValues(alpha: 0.5) : Colors.transparent),
+            color: best ? Colors.white.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.08),
+            border: Border.all(color: best ? Colors.white.withValues(alpha: 0.3) : Colors.transparent),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1253,11 +1251,8 @@ class _PrimaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return FilledButton.icon(
       style: FilledButton.styleFrom(
-        backgroundColor: accent,
-        foregroundColor: Colors.white,
         minimumSize: const Size(0, 54),
         padding: const EdgeInsets.symmetric(horizontal: 28),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
       onPressed: onPressed,
@@ -1287,7 +1282,6 @@ class _PillButton extends StatelessWidget {
         foregroundColor: Colors.white,
         minimumSize: const Size(0, 54),
         padding: const EdgeInsets.symmetric(horizontal: 22),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
       ),
       onPressed: onPressed,
@@ -1430,9 +1424,9 @@ class _StreamRowState extends State<_StreamRow> {
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
         decoration: BoxDecoration(
-          color: _hover ? accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.04),
+          color: _hover ? Colors.white.withValues(alpha: 0.1) : Colors.white.withValues(alpha: 0.04),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _hover ? accent.withValues(alpha: 0.4) : Colors.transparent),
+          border: Border.all(color: _hover ? Colors.white.withValues(alpha: 0.2) : Colors.transparent),
         ),
         child: Row(
           children: [
@@ -1477,7 +1471,11 @@ class _StreamRowState extends State<_StreamRow> {
             AnimatedScale(
               scale: _hover ? 1.12 : 1,
               duration: Motion.fast,
-              child: Icon(Icons.play_circle_fill_rounded, size: 34, color: _hover ? accent : Colors.white70),
+              child: Icon(
+                Icons.play_circle_fill_rounded,
+                size: 34,
+                color: _hover ? Colors.white : Colors.white70,
+              ),
             ),
           ],
         ),

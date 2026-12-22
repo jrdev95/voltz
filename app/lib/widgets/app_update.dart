@@ -5,26 +5,148 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../src/rust/api/app.dart' as core;
 import '../src/rust/api/update.dart' as api;
 import '../util/device.dart';
+import '../util/update_schedule.dart';
 import 'common.dart';
 import 'panel.dart';
 
 const _releases = 'https://github.com/jrdev95/voltz/releases/latest';
 
-/// Ao abrir o app: se houver versão nova, oferece. Falha de rede não incomoda
-/// ninguém aqui; o botão em Ajustes mostra o erro.
-Future<void> offerAppUpdate(BuildContext context) async {
+/// A escolha em Ajustes > Sobre.
+final updateMode = ValueNotifier(UpdateMode.open);
+
+File get _modeFile => File('${core.dataDir()}${Platform.pathSeparator}atualizacoes.txt');
+
+/// Lê a escolha guardada (depois do core abrir).
+void loadUpdateMode() {
   try {
-    final update = await api.checkAppUpdate(manual: false);
-    // Já está vendo um título ou um vídeo: fica para a próxima abertura.
-    if (update == null || !context.mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
-    await showAppUpdate(context, update);
-  } catch (_) {}
+    updateMode.value = UpdateMode.parse(_modeFile.readAsStringSync());
+  } on FileSystemException {
+    // Primeira vez: o padrão.
+  }
+}
+
+/// Mostra as opções e guarda a escolhida.
+Future<void> pickUpdateMode(BuildContext context) async {
+  final picked = await showOptions<UpdateMode>(
+    context,
+    title: 'Procurar atualizações',
+    options: [for (final m in UpdateMode.values) AppOption(m, m.label, selected: m == updateMode.value)],
+  );
+  if (picked != null) setUpdateMode(picked);
+}
+
+void setUpdateMode(UpdateMode mode) {
+  updateMode.value = mode;
+  _modeFile.writeAsString(mode.id).ignore();
+}
+
+// Já há um aviso ou uma atualização na tela (daqui ou de Ajustes).
+bool _busy = false;
+
+// O último "Depois", enquanto o app está na memória.
+String? _refused;
+DateTime? _refusedAt;
+
+/// Procura versão nova sozinho, conforme [updateMode], e mostra o aviso.
+///
+/// No Android, "abrir o app" quase sempre só o traz de volta da memória: por
+/// isso também procura quando ele volta à tela. Sem rede, tenta de novo
+/// calado; o erro só aparece para quem usa o botão em Ajustes.
+class AppUpdateWatcher with WidgetsBindingObserver {
+  AppUpdateWatcher(this.context) {
+    WidgetsBinding.instance.addObserver(this);
+    // Depois da animação de abertura.
+    _next = Timer(const Duration(seconds: 3), () => _maybeCheck(UpdateMoment.start));
+    _running = Timer.periodic(const Duration(minutes: 30), (_) => _maybeCheck(UpdateMoment.running));
+  }
+
+  /// O da tela principal: o aviso só aparece com ela à frente.
+  final BuildContext context;
+
+  static const _retries = [Duration(seconds: 15), Duration(minutes: 1), Duration(minutes: 5)];
+
+  Timer? _next; // a primeira procura, ou a nova tentativa
+  Timer? _waiting; // achou, mas há um título ou vídeo aberto
+  late final Timer _running;
+  DateTime? _lastOk;
+  bool _checking = false;
+  bool _wasHidden = false;
+
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _next?.cancel();
+    _waiting?.cancel();
+    _running.cancel();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // `inactive` é só perder o foco (outra janela, barra de status).
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) _wasHidden = true;
+    if (state != AppLifecycleState.resumed || !_wasHidden) return;
+    _wasHidden = false;
+    _maybeCheck(UpdateMoment.resume);
+  }
+
+  static Duration? _since(DateTime? t) => t == null ? null : DateTime.now().difference(t);
+
+  void _maybeCheck(UpdateMoment moment) {
+    if (_checking || _busy || !shouldCheckUpdate(updateMode.value, moment, _since(_lastOk))) return;
+    _check(0);
+  }
+
+  Future<void> _check(int attempt) async {
+    _next?.cancel();
+    _checking = true;
+    try {
+      final update = await api.checkAppUpdate();
+      _lastOk = DateTime.now();
+      if (update != null) _offer(update);
+    } catch (_) {
+      if (context.mounted && attempt < _retries.length) {
+        _next = Timer(_retries[attempt], () {
+          if (!_checking && !_busy && updateMode.value != UpdateMode.manual) _check(attempt + 1);
+        });
+      }
+    } finally {
+      _checking = false;
+    }
+  }
+
+  void _offer(api.AppUpdate update) {
+    _waiting?.cancel();
+    if (_tryShow(update)) return;
+    // Não interrompe um vídeo: avisa quando a pessoa voltar à tela principal.
+    _waiting = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (_tryShow(update)) t.cancel();
+    });
+  }
+
+  /// `false` se ainda precisa esperar.
+  bool _tryShow(api.AppUpdate update) {
+    if (!context.mounted) return true;
+    if (!shouldOffer(update.version, refused: _refused, sinceRefused: _since(_refusedAt))) return true;
+    if (_busy || !(ModalRoute.of(context)?.isCurrent ?? false)) return false;
+    showAppUpdate(context, update).ignore();
+    return true;
+  }
 }
 
 /// "Voltz 1.2.0 disponível": o que mudou, "Depois" e "Atualizar agora".
 Future<void> showAppUpdate(BuildContext context, api.AppUpdate update) async {
+  if (_busy) return;
+  _busy = true;
+  try {
+    await _showAppUpdate(context, update);
+  } finally {
+    _busy = false;
+  }
+}
+
+Future<void> _showAppUpdate(BuildContext context, api.AppUpdate update) async {
   final go = await showPanel<bool>(
     context: context,
     builder: (context) {
@@ -33,7 +155,7 @@ Future<void> showAppUpdate(BuildContext context, api.AppUpdate update) async {
       final mb = (update.sizeBytes.toInt() / (1 << 20)).round();
       return AppPanel(
         icon: Icon(Icons.system_update_rounded, size: 40, color: theme.colorScheme.primary),
-        title: Text('Voltz ${update.version} disponível', textAlign: TextAlign.center),
+        title: Text('Voltz Cine ${update.version} disponível', textAlign: TextAlign.center),
         content: SizedBox(
           width: 440,
           child: Column(
@@ -59,11 +181,10 @@ Future<void> showAppUpdate(BuildContext context, api.AppUpdate update) async {
       );
     },
   );
-  if (go != true) {
-    unawaited(api.snoozeAppUpdate(version: update.version).catchError((Object _) {}));
-    return;
-  }
-  if (!context.mounted) return;
+  // Vale também para quem começa e cancela.
+  _refused = update.version;
+  _refusedAt = DateTime.now();
+  if (go != true || !context.mounted) return;
   if (!_canInstallHere) {
     // Linux e versão portátil: o pacote se instala por fora.
     await launchUrl(Uri.parse(_releases), mode: LaunchMode.externalApplication);
@@ -169,11 +290,11 @@ class _ProgressState extends State<_Progress> {
             const SizedBox(height: 16),
             Text(
               !_installing
-                  ? 'Se cancelar, o Voltz oferece de novo na próxima vez que abrir.'
+                  ? 'Se cancelar, o Voltz Cine oferece de novo na próxima vez que abrir.'
                   : Device.isAndroid
-                  ? 'Confirme na tela do Android. Se ele pedir, permita instalar apps pelo Voltz. '
+                  ? 'Confirme na tela do Android. Se ele pedir, permita instalar apps pelo Voltz Cine. '
                         'O app fecha no fim: é só abrir de novo.'
-                  : 'O Voltz vai fechar e abrir de novo sozinho.',
+                  : 'O Voltz Cine vai fechar e abrir de novo sozinho.',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ],

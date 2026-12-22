@@ -19,7 +19,7 @@ Future<T?> showPanel<T>({
     isDismissible: barrierDismissible,
     enableDrag: barrierDismissible,
     showDragHandle: true,
-    backgroundColor: const Color(0xFF17181F),
+    backgroundColor: const Color(0xFF1E1E1E),
     builder: builder,
   );
 }

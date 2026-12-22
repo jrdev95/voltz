@@ -13,16 +13,12 @@ pub struct AppUpdate {
     pub size_bytes: u64,
 }
 
-/// Pergunta ao GitHub se há versão mais nova para este aparelho. Com `manual`
-/// (botão em Ajustes), ignora o "Depois" de antes.
-pub async fn check_app_update(manual: bool) -> anyhow::Result<Option<AppUpdate>> {
-    on_runtime(async move {
+/// Pergunta ao GitHub se há versão mais nova para este aparelho.
+pub async fn check_app_update() -> anyhow::Result<Option<AppUpdate>> {
+    on_runtime(async {
         let Some(u) = up::check().await? else {
             return Ok(None);
         };
-        if !manual && up::snoozed(&u.version).await {
-            return Ok(None);
-        }
         Ok(Some(AppUpdate {
             version: u.version,
             notes: u.notes,
@@ -30,11 +26,6 @@ pub async fn check_app_update(manual: bool) -> anyhow::Result<Option<AppUpdate>>
         }))
     })
     .await
-}
-
-/// "Depois": não oferece esta versão de novo por um dia.
-pub async fn snooze_app_update(version: String) -> anyhow::Result<()> {
-    on_runtime(async move { up::snooze(&version).await }).await
 }
 
 /// Baixa a versão nova, confere o arquivo e devolve onde ele ficou.

@@ -53,17 +53,20 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
     if (running != null) {
       running.spring.target = target;
     } else {
-      beginActivity(_WheelActivity(this, WheelSpring(pixels, target), context.vsync));
+      beginActivity(
+        _WheelActivity(this, WheelSpring(pixels, target), context.devicePixelRatio, context.vsync),
+      );
     }
   }
 }
 
 class _WheelActivity extends ScrollActivity {
-  _WheelActivity(super.delegate, this.spring, TickerProvider vsync) {
+  _WheelActivity(super.delegate, this.spring, this.pixelRatio, TickerProvider vsync) {
     _ticker = vsync.createTicker(_tick)..start();
   }
 
   final WheelSpring spring;
+  final double pixelRatio;
   late final Ticker _ticker;
   Duration? _last;
 
@@ -73,7 +76,9 @@ class _WheelActivity extends ScrollActivity {
     // O primeiro quadro já se move, para não parecer atrasado.
     final dt = last == null ? 1 / 120 : (elapsed - last).inMicroseconds / 1e6;
     spring.step(dt);
-    final overflow = delegate.setPixels(spring.position);
+    // Sempre em pixels inteiros da tela: no meio de dois, o texto é arredondado
+    // e as imagens não, e um treme em relação ao outro.
+    final overflow = delegate.setPixels((spring.position * pixelRatio).round() / pixelRatio);
     if (overflow.abs() > 0.01) {
       delegate.goIdle(); // chegou ao fim da lista
     } else if (spring.done) {

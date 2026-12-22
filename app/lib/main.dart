@@ -11,18 +11,21 @@ import 'pages/home_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/trackers_page.dart';
 import 'src/rust/api/app.dart' as core;
-import 'src/rust/api/trackers.dart' as trackers_api;
 import 'src/rust/frb_generated.dart';
 import 'util/device.dart';
 import 'util/paced_binding.dart';
+import 'util/scroll_bench.dart';
 import 'util/tv.dart';
+import 'util/update_schedule.dart';
 import 'widgets/app_update.dart';
 import 'widgets/common.dart';
 import 'widgets/frame_meter.dart';
 import 'widgets/intro.dart';
+import 'widgets/search_field.dart';
 import 'widgets/side_nav.dart';
+import 'widgets/top_nav.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   PacedBinding.ensureInitialized();
   // Inicializa o player de vídeo (libmpv).
   MediaKit.ensureInitialized();
@@ -32,28 +35,42 @@ Future<void> main() async {
   final dir = Device.filesDir;
   if (dir != null) core.setDataDir(path: dir);
   loadFluidity();
-  runApp(const VoltzApp());
+  loadUpdateMode();
+  // O padrão (100 MB) não segura todas as fileiras, e as capas abririam de novo.
+  if (!Device.isAndroid) PaintingBinding.instance.imageCache.maximumSizeBytes = 200 << 20;
+  final bench = ScrollBench.fromArgs(args);
+  if (bench != null) {
+    updateMode.value = UpdateMode.manual; // nenhum aviso no meio da medição
+    bench.run();
+  }
+  runApp(bench?.empty ?? false ? const BenchList() : const VoltzApp());
 }
 
 final _tvTraversal = TvTraversalPolicy();
 
-const _accent = accent;
-const _background = Color(0xFF0B0C10);
-const _surface = Color(0xFF15161D);
+const _background = Color(0xFF141414);
+const _surface = Color(0xFF1C1C1C);
 
 ThemeData _theme() {
-  final scheme = ColorScheme.fromSeed(seedColor: _accent, brightness: Brightness.dark).copyWith(
-    primary: _accent,
-    onPrimary: Colors.white,
-    surface: _background,
-    surfaceContainerLow: _surface,
-    surfaceContainer: const Color(0xFF17181F),
-    surfaceContainerHigh: const Color(0xFF1D1E27),
-  );
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: const Color(0xFF808080),
+        brightness: Brightness.dark,
+        dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+      ).copyWith(
+        primary: Colors.white,
+        onPrimary: _background,
+        surface: _background,
+        surfaceContainerLow: _surface,
+        surfaceContainer: const Color(0xFF1E1E1E),
+        surfaceContainerHigh: const Color(0xFF262626),
+      );
   const transitions = ZoomPageTransitionsBuilder();
-  final radius12 = BorderRadius.circular(12);
-  final radius16 = BorderRadius.circular(16);
-  const stadium = StadiumBorder();
+  final radius12 = BorderRadius.circular(corner(12));
+  final radius16 = BorderRadius.circular(corner(16));
+  final OutlinedBorder stadium = Device.isAndroid
+      ? const StadiumBorder()
+      : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
   final hairline = BorderSide(color: Colors.white.withValues(alpha: 0.07));
   return ThemeData(
     useMaterial3: true,
@@ -70,15 +87,15 @@ ThemeData _theme() {
       color: _surface,
       elevation: 0,
       margin: const EdgeInsets.symmetric(vertical: 4),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: hairline),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(corner(20)), side: hairline),
     ),
     chipTheme: ChipThemeData(
-      shape: const StadiumBorder(),
+      shape: stadium,
       side: BorderSide.none,
       backgroundColor: Colors.white.withValues(alpha: 0.06),
-      selectedColor: _accent.withValues(alpha: 0.3),
+      selectedColor: Colors.white.withValues(alpha: 0.22),
     ),
-    // Campos: preenchidos, cantos arredondados, sem borda (só um brilho ao focar).
+    // Campos: preenchidos, cantos arredondados, sem borda (só um contorno ao focar).
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: Colors.white.withValues(alpha: 0.05),
@@ -87,7 +104,7 @@ ThemeData _theme() {
       enabledBorder: OutlineInputBorder(borderRadius: radius16, borderSide: hairline),
       focusedBorder: OutlineInputBorder(
         borderRadius: radius16,
-        borderSide: const BorderSide(color: _accent, width: 1.5),
+        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.5)),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: radius16,
@@ -116,48 +133,53 @@ ThemeData _theme() {
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
     ),
-    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(shape: const CircleBorder())),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(shape: Device.isAndroid ? const CircleBorder() : stadium),
+    ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: SegmentedButton.styleFrom(
         shape: stadium,
         side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-        selectedBackgroundColor: _accent.withValues(alpha: 0.28),
+        selectedBackgroundColor: Colors.white.withValues(alpha: 0.16),
         selectedForegroundColor: Colors.white,
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
       ),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? Colors.white : Colors.white70,
+        (s) => s.contains(WidgetState.selected) ? _background : Colors.white70,
       ),
       trackColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? _accent : Colors.white.withValues(alpha: 0.12),
+        (s) => s.contains(WidgetState.selected) ? Colors.white : Colors.white.withValues(alpha: 0.12),
       ),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: _accent,
+      activeTrackColor: Colors.white,
       inactiveTrackColor: Colors.white.withValues(alpha: 0.12),
       thumbColor: Colors.white,
-      overlayColor: _accent.withValues(alpha: 0.2),
+      overlayColor: Colors.white.withValues(alpha: 0.12),
       trackHeight: 5,
-      valueIndicatorColor: const Color(0xFF2A2B36),
+      valueIndicatorColor: const Color(0xFF333333),
     ),
     listTileTheme: ListTileThemeData(shape: RoundedRectangleBorder(borderRadius: radius12)),
     dividerTheme: DividerThemeData(color: Colors.white.withValues(alpha: 0.06), space: 1),
     dialogTheme: DialogThemeData(
-      backgroundColor: const Color(0xFF17181F),
+      backgroundColor: const Color(0xFF1E1E1E),
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26), side: hairline),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Device.isAndroid ? 26 : 12),
+        side: hairline,
+      ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: const Color(0xFF1D1E27),
+      color: const Color(0xFF262626),
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: radius16, side: hairline),
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: const Color(0xF21E1F28),
+        color: const Color(0xF22A2A2A),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
@@ -166,11 +188,11 @@ ThemeData _theme() {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: const Color(0xFF22232D),
+      backgroundColor: const Color(0xFF2A2A2A),
       contentTextStyle: const TextStyle(color: Colors.white),
       shape: RoundedRectangleBorder(borderRadius: radius16),
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: _accent),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(color: Colors.white),
     scrollbarTheme: ScrollbarThemeData(
       thickness: const WidgetStatePropertyAll(6),
       radius: const Radius.circular(3),
@@ -208,7 +230,7 @@ class VoltzApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Voltz',
+      title: 'Voltz Cine',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       theme: _theme(),
@@ -244,7 +266,7 @@ class VoltzApp extends StatelessWidget {
   }
 }
 
-/// As áreas do app: barra lateral no computador, na TV e no celular deitado;
+/// As áreas do app: menu no topo no computador; barra lateral na TV e no celular deitado;
 /// menu embaixo no celular em pé.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -260,37 +282,26 @@ const _navItems = [
   NavItem(Icons.insights_outlined, Icons.insights_rounded, 'Painel'),
   NavItem(Icons.settings_outlined, Icons.settings_rounded, 'Ajustes'),
 ];
-const _trackersTab = 2;
 const _dashboardTab = 3;
+const _settingsTab = 4;
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
-  int? _trackerCount; // painel da barra lateral
 
   @override
   void initState() {
     super.initState();
-    _refreshTrackerCount();
-    // Depois da abertura e da Home carregarem.
-    _updateTimer = Timer(const Duration(seconds: 6), () => offerAppUpdate(context));
+    _updates = AppUpdateWatcher(context);
   }
 
-  Timer? _updateTimer;
+  late final AppUpdateWatcher _updates;
 
   @override
   void dispose() {
-    _updateTimer?.cancel();
+    _updates.dispose();
+    _search.dispose();
+    _homeScrolled.dispose();
     super.dispose();
-  }
-
-  /// Lido do disco pelo core (sem rede): barato, então atualiza a cada troca de aba.
-  Future<void> _refreshTrackerCount() async {
-    try {
-      final status = await trackers_api.trackerStatus();
-      if (mounted) setState(() => _trackerCount = status.total);
-    } catch (_) {
-      // O painel é só informativo; a aba Trackers mostra o erro, se houver.
-    }
   }
 
   // Muda ao abrir o Painel: ele relê as sessões.
@@ -304,23 +315,81 @@ class _AppShellState extends State<AppShell> {
       _visited.add(i);
       if (i == _dashboardTab) _dashboardRevision++;
     });
-    _refreshTrackerCount();
   }
 
   // Muda quando addons são instalados/removidos: recria a tela inicial
   // para ela buscar os catálogos de novo.
-  int _addonsRevision = 0;
+  var _home = GlobalKey<HomePageState>();
+
+  // Computador: a busca fica no menu e vale em qualquer aba.
+  final _search = TextEditingController();
+  final _homeScrolled = ValueNotifier(false);
+  static final _solid = ValueNotifier(true);
+
+  Widget _topNav() {
+    return TopNav(
+      labels: const {0: 'Início', 1: 'Addons'},
+      selected: _index,
+      onSelect: (i) {
+        if (i == 0 && _index == 0) _home.currentState?.goTop();
+        _select(i);
+      },
+      solid: _index == 0 ? _homeScrolled : _solid,
+      search: SearchField(
+        controller: _search,
+        onChanged: (t) {
+          if (_index != 0 && t.isNotEmpty) _select(0);
+          _home.currentState?.onTyping(t);
+        },
+        onSubmitted: (t) {
+          if (_index != 0 && t.isNotEmpty) _select(0);
+          _home.currentState?.submit(t);
+        },
+        onClear: () => _home.currentState?.clearSearch(),
+      ),
+      actions: [
+        if (_index == 0)
+          TopNavAction(
+            icon: Icons.refresh_rounded,
+            tooltip: 'Recarregar catálogos',
+            onPressed: () => _home.currentState?.refresh(),
+          ),
+        TopNavAction(
+          icon: Icons.settings_outlined,
+          tooltip: 'Ajustes',
+          selected: _index == _settingsTab,
+          onPressed: () => _select(_settingsTab),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final compact = isCompact(context);
+    final desktop = !compact && !Device.isAndroid;
+    // Janela estreitada em Trackers ou Painel e alargada: no computador, moram em Ajustes.
+    if (desktop && (_index == 2 || _index == _dashboardTab)) {
+      _index = _settingsTab;
+      _visited.add(_settingsTab);
+    }
     final pages = [
-      HomePage(key: ValueKey(_addonsRevision)),
-      AddonsPage(onChanged: () => setState(() => _addonsRevision++)),
+      HomePage(
+        key: _home,
+        search: Device.isAndroid ? null : _search,
+        scrolled: Device.isAndroid ? null : _homeScrolled,
+        showTopBar: compact || Device.isAndroid,
+      ),
+      AddonsPage(
+        onChanged: () => setState(() {
+          _home = GlobalKey();
+          _search.clear();
+        }),
+      ),
       const TrackerStatusPage(),
       DashboardPage(key: ValueKey(_dashboardRevision)),
       const SettingsPage(),
     ];
-    final compact = isCompact(context);
     final body = Stack(
       fit: StackFit.expand,
       children: [
@@ -345,25 +414,23 @@ class _AppShellState extends State<AppShell> {
                     child: i == 0 || compact
                         ? pages[i]
                         : Padding(
-                            padding: const EdgeInsets.only(left: SideNav.width),
+                            padding: desktop
+                                ? const EdgeInsets.only(top: TopNav.height)
+                                : const EdgeInsets.only(left: SideNav.width),
                             child: pages[i],
                           ),
                   ),
                 ),
               ),
             ),
-        if (!compact)
+        if (desktop)
+          Positioned(left: 0, right: 0, top: 0, child: _topNav())
+        else if (!compact)
           Positioned(
             left: 0,
             top: 0,
             bottom: 0,
-            child: SideNav(
-              items: _navItems,
-              selected: _index,
-              onSelect: _select,
-              trackerCount: _trackerCount,
-              trackersIndex: _trackersTab,
-            ),
+            child: SideNav(items: _navItems, selected: _index, onSelect: _select),
           ),
       ],
     );
@@ -374,9 +441,9 @@ class _AppShellState extends State<AppShell> {
           ? null
           : NavigationBar(
               height: 64,
-              backgroundColor: const Color(0xFF101118),
+              backgroundColor: const Color(0xFF1A1A1A),
               surfaceTintColor: Colors.transparent,
-              indicatorColor: accent.withValues(alpha: 0.28),
+              indicatorColor: Colors.white.withValues(alpha: 0.14),
               selectedIndex: _index,
               onDestinationSelected: _select,
               destinations: [

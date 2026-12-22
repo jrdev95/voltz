@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../src/rust/api/catalog.dart';
 import 'catalog_row_view.dart';
 import 'common.dart';
-import 'side_nav.dart' show accent;
 
 /// Destaques da tela inicial no celular em pé: capas grandes para deslizar com
 /// o dedo, com a vizinha aparecendo na borda. Atrás, o fundo do título atual.
@@ -120,8 +119,6 @@ class _MobileHeroState extends State<MobileHero> {
               const SizedBox(height: 12),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: accent,
-                  foregroundColor: Colors.white,
                   fixedSize: Size(card.width, 48),
                   textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
                 ),

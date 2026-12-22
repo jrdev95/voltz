@@ -1,10 +1,10 @@
 name: app
-description: "Voltz: filmes e séries com mais pares e menos espera."
+description: "Voltz Cine: filmes e séries com mais pares e menos espera."
 publish_to: 'none'
 
 # versão+número: aumente os dois a cada lançamento (o Android só atualiza por
 # cima se o número depois do + for maior).
-version: 1.0.2+3
+version: 1.0.3+4
 
 environment:
   sdk: ^3.14.3

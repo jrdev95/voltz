@@ -9,12 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
             
 
-            /// Pergunta ao GitHub se há versão mais nova para este aparelho. Com `manual`
-/// (botão em Ajustes), ignora o "Depois" de antes.
-Future<AppUpdate?>  checkAppUpdate({required bool manual }) => RustLib.instance.api.crateApiUpdateCheckAppUpdate(manual: manual);
-
-/// "Depois": não oferece esta versão de novo por um dia.
-Future<void>  snoozeAppUpdate({required String version }) => RustLib.instance.api.crateApiUpdateSnoozeAppUpdate(version: version);
+            /// Pergunta ao GitHub se há versão mais nova para este aparelho.
+Future<AppUpdate?>  checkAppUpdate() => RustLib.instance.api.crateApiUpdateCheckAppUpdate();
 
 /// Baixa a versão nova, confere o arquivo e devolve onde ele ficou.
 Future<String>  downloadAppUpdate() => RustLib.instance.api.crateApiUpdateDownloadAppUpdate();

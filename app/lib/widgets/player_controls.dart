@@ -1027,7 +1027,7 @@ class _StatsPill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.hub_rounded, size: 16, color: accent),
+            const Icon(Icons.hub_rounded, size: 16, color: Colors.white70),
             const SizedBox(width: 8),
             Text(
               parts.join('  ·  '),
@@ -1086,7 +1086,7 @@ class _RoundButtonState extends State<_RoundButton> {
     final bg = widget.filled
         ? Colors.white
         : widget.active
-        ? accent.withValues(alpha: 0.35)
+        ? Colors.white.withValues(alpha: 0.24)
         : Colors.white.withValues(alpha: _hover ? 0.14 : 0);
     final fg = widget.filled ? Colors.black : (widget.active ? Colors.white : Colors.white);
     return Tooltip(
@@ -1262,11 +1262,7 @@ class _SeekBarState extends State<_SeekBar> {
                     duration: Motion.fast,
                     height: barH,
                     width: w * played,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(colors: [accent, Color(0xFFB59CFF)]),
-                      borderRadius: BorderRadius.circular(4),
-                      boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.5), blurRadius: 8)],
-                    ),
+                    decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(4)),
                   ),
                   Positioned(
                     left: w * played - 8,
@@ -1293,7 +1289,7 @@ class _SeekBarState extends State<_SeekBar> {
                         width: 68,
                         padding: const EdgeInsets.symmetric(vertical: 5),
                         decoration: BoxDecoration(
-                          color: const Color(0xE6121319),
+                          color: const Color(0xE61A1A1A),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
@@ -1589,7 +1585,7 @@ class _OptionList extends StatelessWidget {
               padding: EdgeInsets.symmetric(horizontal: 12, vertical: Device.isPhone ? 14 : 10),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
-                color: o.selected ? accent.withValues(alpha: 0.2) : Colors.transparent,
+                color: o.selected ? Colors.white.withValues(alpha: 0.12) : Colors.transparent,
               ),
               child: Row(
                 children: [
@@ -1655,7 +1651,7 @@ class _StyleEditor extends StatelessWidget {
             showCheckmark: false,
             avatar: dot == null ? null : Icon(Icons.circle, size: 14, color: dot),
             label: Text(text),
-            selectedColor: accent.withValues(alpha: 0.35),
+            selectedColor: Colors.white.withValues(alpha: 0.26),
             backgroundColor: Colors.white.withValues(alpha: 0.06),
             side: WidgetStateBorderSide.resolveWith(
               (s) => Device.isTv && s.contains(WidgetState.focused)

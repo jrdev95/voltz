@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "Voltz" "\0"
-            VALUE "FileDescription", "Voltz" "\0"
+            VALUE "CompanyName", "Voltz Cine" "\0"
+            VALUE "FileDescription", "Voltz Cine" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "Voltz" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 Voltz" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Voltz Cine" "\0"
             VALUE "OriginalFilename", "Voltz.exe" "\0"
-            VALUE "ProductName", "Voltz" "\0"
+            VALUE "ProductName", "Voltz Cine" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

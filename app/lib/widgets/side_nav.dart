@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../util/device.dart';
 import 'common.dart';
 import 'pressable.dart';
+import 'voltz_mark.dart';
 
 class NavItem {
   const NavItem(this.icon, this.selectedIcon, this.label);
@@ -11,31 +12,19 @@ class NavItem {
   final String label;
 }
 
-const accent = Color(0xFF8B6CFF);
-const accentBlue = Color(0xFF4F8CFF);
+/// O amarelo do símbolo. Só no logo e no que marca progresso ou escolha: o resto
+/// da interface é neutro, para as capas serem a cor da tela.
+const accent = Color(0xFFFFDB6B);
 
-/// Barra lateral fina e transparente, por cima do conteúdo (na tela inicial o
+/// Barra lateral da TV e do celular deitado: fina e transparente, por cima do conteúdo (na tela inicial o
 /// destaque passa por trás). Só ícones; o nome aparece ao lado ao passar o
 /// mouse. A aba ativa fica com o ícone aceso e uma marca fina à esquerda.
 class SideNav extends StatelessWidget {
-  const SideNav({
-    super.key,
-    required this.items,
-    required this.selected,
-    required this.onSelect,
-    this.trackerCount,
-    this.trackersIndex,
-  });
+  const SideNav({super.key, required this.items, required this.selected, required this.onSelect});
 
   final List<NavItem> items;
   final int selected;
   final ValueChanged<int> onSelect;
-
-  /// Trackers ativos (do core). `null` enquanto carrega.
-  final int? trackerCount;
-
-  /// Aba aberta ao clicar no contador de trackers.
-  final int? trackersIndex;
 
   static const width = 88.0;
 
@@ -43,7 +32,7 @@ class SideNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final bg = Theme.of(context).scaffoldBackgroundColor;
     // Telas baixas (TV, celular deitado): menos espaço entre os itens e, se
-    // ainda não couber, sem logo e sem o contador.
+    // ainda não couber, sem o logo.
     final h = MediaQuery.sizeOf(context).height;
     final gap = h < 620 ? (h < 480 ? 2.0 : 5.0) : 10.0;
     return Container(
@@ -54,7 +43,7 @@ class SideNav extends StatelessWidget {
       ),
       child: Column(
         children: [
-          if (h >= 480) ...[const SizedBox(height: 26), const _Logo()],
+          if (h >= 480) ...[const SizedBox(height: 26), const VoltzMark(size: 34)],
           Expanded(
             child: Center(
               child: Column(
@@ -69,38 +58,7 @@ class SideNav extends StatelessWidget {
               ),
             ),
           ),
-          if (trackersIndex != null && h >= 620) ...[
-            _TrackerCount(count: trackerCount, onTap: () => onSelect(trackersIndex!)),
-            const SizedBox(height: 26),
-          ],
         ],
-      ),
-    );
-  }
-}
-
-class _Logo extends StatelessWidget {
-  const _Logo();
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Voltz',
-      child: Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(10),
-          gradient: const LinearGradient(
-            colors: [accent, accentBlue],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          boxShadow: [
-            BoxShadow(color: accent.withValues(alpha: 0.3), blurRadius: 12, offset: const Offset(0, 3)),
-          ],
-        ),
-        child: const Icon(Icons.bolt_rounded, color: Colors.white, size: 21),
       ),
     );
   }
@@ -170,9 +128,6 @@ class _RailItemState extends State<_RailItem> {
                     selected ? widget.item.selectedIcon : widget.item.icon,
                     size: 27,
                     color: selected ? Colors.white : (_hover ? Colors.white : Colors.white54),
-                    shadows: selected && !Device.isTv
-                        ? [Shadow(color: accent.withValues(alpha: 0.9), blurRadius: 14)]
-                        : null,
                   ),
                 ),
               ),
@@ -190,7 +145,7 @@ class _RailItemState extends State<_RailItem> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                         decoration: BoxDecoration(
-                          color: const Color(0xF21E1F28),
+                          color: const Color(0xF22A2A2A),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                         ),
@@ -207,57 +162,6 @@ class _RailItemState extends State<_RailItem> {
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Trackers ativos no pé da barra: ponto verde "ao vivo" e o número.
-class _TrackerCount extends StatelessWidget {
-  const _TrackerCount({required this.count, required this.onTap});
-
-  final int? count;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = count;
-    final live = c != null && c > 0;
-    const green = Color(0xFF3DDC84);
-    return Tooltip(
-      message: c == null ? 'Carregando trackers…' : '$c trackers ativos',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Column(
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: live ? green : Colors.white24,
-                      boxShadow: live
-                          ? [BoxShadow(color: green.withValues(alpha: 0.7), blurRadius: 6)]
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    c?.toString() ?? '…',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.white70),
-                  ),
-                ],
-              ),
-              const Text('trackers', style: TextStyle(fontSize: 10, color: Colors.white38)),
             ],
           ),
         ),

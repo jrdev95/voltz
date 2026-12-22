@@ -7,14 +7,14 @@ import 'frame_pace.dart';
 
 /// Desenha em todas as atualizações do monitor (144 por segundo a 144 Hz, por
 /// exemplo). Desligado: metade delas, com metade do uso da placa de vídeo.
-final maxFluidity = ValueNotifier(false);
+final maxFluidity = ValueNotifier(true);
 
 File get _file => File('${core.dataDir()}${Platform.pathSeparator}tela.txt');
 
 /// Lê a escolha guardada (depois do core abrir).
 void loadFluidity() {
   try {
-    maxFluidity.value = _file.readAsStringSync().trim() == 'maxima';
+    maxFluidity.value = _file.readAsStringSync().trim() != 'equilibrada';
   } on FileSystemException {
     // Primeira vez: o padrão.
   }

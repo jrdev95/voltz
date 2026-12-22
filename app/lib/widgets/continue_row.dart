@@ -4,16 +4,17 @@ import '../pages/detail_page.dart';
 import '../pages/player_page.dart';
 import '../player/watch_history.dart';
 import '../util/device.dart';
-import '../util/tv.dart';
 import 'common.dart';
 import 'panel.dart';
 import 'pressable.dart';
 import 'side_nav.dart' show accent;
 import 'smooth_scroll.dart';
 
-// Celular em pé: cartões deitados, com a imagem de fundo do título.
-const double _wideWidth = 240;
-const double _wideHeight = 135;
+/// Celular em pé e computador: cartões deitados, com a imagem de fundo do
+/// título. TV: capas, como nas outras fileiras.
+bool _isWide(BuildContext context) => isCompact(context) || !Device.isAndroid;
+double _wideWidth(BuildContext context) => isCompact(context) ? 240 : 304;
+double _wideHeight(BuildContext context) => _wideWidth(context) * 9 / 16;
 
 /// "Continuar assistindo": capas com a barra de progresso; clicar volta ao
 /// vídeo de onde parou. Some quando não há nada no histórico.
@@ -71,7 +72,9 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
                               style:
                                   (isCompact(context)
                                           ? theme.textTheme.titleMedium
-                                          : theme.textTheme.headlineSmall)
+                                          : Device.isAndroid
+                                          ? theme.textTheme.headlineSmall
+                                          : theme.textTheme.titleLarge)
                                       ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                           ),
@@ -89,7 +92,7 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
                       ),
                     ),
                     SizedBox(
-                      height: isCompact(context) ? _wideHeight + 56 : posterHeightOf(context) + 76,
+                      height: _isWide(context) ? _wideHeight(context) + 60 : posterHeightOf(context) + 76,
                       child: ListView.separated(
                         controller: _scroll,
                         scrollDirection: Axis.horizontal,
@@ -222,7 +225,7 @@ class _ContinueCardState extends State<_ContinueCard> {
     final posterWidth = posterHeight * 2 / 3;
     final subtitle = _subtitle;
 
-    if (isCompact(context)) return _wide(theme, e, subtitle);
+    if (_isWide(context)) return _wide(theme, e, subtitle);
 
     return Pressable(
       onHighlight: (v) => setState(() => _hover = v),
@@ -240,10 +243,7 @@ class _ContinueCardState extends State<_ContinueCard> {
                 width: posterWidth,
                 height: posterHeight,
                 foregroundDecoration: tvRing(_hover, 16),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: glow(_hover, accent),
-                ),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(16)),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(16),
                   child: Stack(
@@ -343,29 +343,32 @@ class _ContinueCardState extends State<_ContinueCard> {
   Widget _wide(ThemeData theme, WatchEntry e, String subtitle) {
     final t = e.target;
     return SizedBox(
-      width: _wideWidth,
+      width: _wideWidth(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Pressable(
+            onHighlight: (v) => setState(() => _hover = v),
             onLongPress: _menu,
             onTap: _resume,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(corner(16)),
               child: SizedBox(
-                height: _wideHeight,
+                height: _wideHeight(context),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     NetImage(url: t.background ?? t.poster),
-                    const ColoredBox(color: Color(0x33000000)),
-                    const Center(
-                      child: CircleAvatar(
-                        radius: 22,
-                        backgroundColor: Color(0x990B0C10),
-                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                    ColoredBox(color: Color(_hover ? 0x59000000 : 0x26000000)),
+                    // Computador: o botão aparece com o mouse em cima.
+                    if (_hover || Device.isAndroid)
+                      const Center(
+                        child: CircleAvatar(
+                          radius: 22,
+                          backgroundColor: Color(0x99141414),
+                          child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                        ),
                       ),
-                    ),
                     Align(
                       alignment: Alignment.bottomCenter,
                       child: LinearProgressIndicator(

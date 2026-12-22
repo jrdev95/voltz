@@ -6,7 +6,6 @@ import '../pages/detail_page.dart';
 import '../src/rust/api/catalog.dart';
 import '../util/app_error.dart';
 import '../util/device.dart';
-import '../util/tv.dart';
 import 'common.dart';
 import 'pressable.dart';
 import 'smooth_scroll.dart';
@@ -87,11 +86,16 @@ class _CatalogRowViewState extends State<CatalogRowView> {
                   row.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: (isCompact(context) ? theme.textTheme.titleMedium : theme.textTheme.headlineSmall)
-                      ?.copyWith(fontWeight: FontWeight.w700),
+                  style:
+                      (isCompact(context)
+                              ? theme.textTheme.titleMedium
+                              : Device.isAndroid
+                              ? theme.textTheme.headlineSmall
+                              : theme.textTheme.titleLarge)
+                          ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              if (!isCompact(context)) ...[
+              if (!isCompact(context) && Device.isAndroid) ...[
                 const SizedBox(width: 10),
                 Text(
                   row.addonName,
@@ -177,7 +181,7 @@ class _Arrow extends StatelessWidget {
   }
 }
 
-/// Capa clicável: cresce e ganha sombra ao passar o mouse, e "voa" até a
+/// Capa clicável: cresce um pouco ao passar o mouse, e "voa" até a
 /// página do título (Hero) ao clicar.
 class PosterCard extends StatefulWidget {
   const PosterCard({super.key, required this.item, required this.heroTag});
@@ -221,7 +225,7 @@ class _PosterCardState extends State<PosterCard> {
       'square' => height,
       _ => height * 2 / 3,
     };
-    final poster = PosterImage(url: item.poster, radius: 14);
+    final poster = PosterImage(url: item.poster, radius: corner(14));
     return Pressable(
       onHighlight: _setHover,
       onTap: () => openDetail(context, item, widget.heroTag),
@@ -231,18 +235,15 @@ class _PosterCardState extends State<PosterCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             AnimatedScale(
-              scale: _hover ? 1.06 : 1,
+              scale: _hover ? (Device.isAndroid ? 1.06 : 1.03) : 1,
               duration: Motion.fast,
               curve: Motion.curve,
               child: AnimatedContainer(
                 duration: Motion.fast,
                 height: height,
                 width: width,
-                foregroundDecoration: tvRing(_hover, 14),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: glow(_hover, theme.colorScheme.primary),
-                ),
+                foregroundDecoration: tvRing(_hover, corner(14)),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(corner(14))),
                 child: Device.isTv ? poster : Hero(tag: widget.heroTag, child: poster),
               ),
             ),
@@ -300,7 +301,11 @@ class SkeletonRow extends StatelessWidget {
             itemBuilder: (context, _) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Skeleton(width: posterHeightOf(context) * 2 / 3, height: posterHeightOf(context), radius: 14),
+                Skeleton(
+                  width: posterHeightOf(context) * 2 / 3,
+                  height: posterHeightOf(context),
+                  radius: corner(14),
+                ),
                 const SizedBox(height: 10),
                 const Skeleton(width: 100, height: 14, radius: 4),
               ],
