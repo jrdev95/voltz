@@ -33,21 +33,19 @@ Conectar a TV: Configurações > Sobre > toque 7 vezes em "Versão"; ligue a
 
 ### Chave definitiva
 
-Sem isso, o APK usa a chave de teste do seu PC. Para distribuir, crie uma chave
-**uma vez** e guarde uma cópia: sem ela, não dá para atualizar o app instalado.
+Sem ela, o APK usa a chave de teste do seu PC. Para distribuir e atualizar, crie
+a chave **uma vez**:
 
 ```powershell
-keytool -genkeypair -v -keystore app\android\voltz.jks -alias voltz -keyalg RSA -keysize 4096 -validity 10000
+powershell -ExecutionPolicy Bypass -File installer\criar-chave.ps1
 ```
 
-Crie `app\android\key.properties` (já ignorado pelo Git):
+O script cria `voltz.jks` e `key.properties` em `app\android` (o Git ignora os
+dois) e uma cópia em `Voltz-chave`, na sua pasta de usuário. Guarde essa cópia
+também fora do PC: sem a chave, não dá para atualizar os aparelhos onde o app já
+está instalado.
 
-```
-storeFile=voltz.jks
-storePassword=SUA_SENHA
-keyAlias=voltz
-keyPassword=SUA_SENHA
-```
+Para compilar em outro PC, copie os dois arquivos para `app\android`.
 
 ## Linux (ou WSL no Windows)
 
