@@ -1,0 +1,33 @@
+name: app
+description: "Voltz: filmes e séries com mais pares e menos espera."
+publish_to: 'none'
+
+# versão+número: aumente os dois a cada lançamento (o Android só atualiza por
+# cima se o número depois do + for maior).
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  # O core em Rust (pasta ../bridge), compilado junto com o app.
+  rust_lib_app:
+    path: rust_builder
+  flutter_rust_bridge: 2.13.0
+  # Player de vídeo (libmpv por baixo): MKV, HEVC, legendas e faixas de áudio.
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
+  # Abre o trailer no navegador (YouTube).
+  url_launcher: ^6.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

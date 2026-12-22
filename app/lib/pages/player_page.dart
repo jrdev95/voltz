@@ -1,0 +1,602 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart' show DeviceOrientation, SystemChrome, SystemUiMode;
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart' show Media, NativePlayer, Player;
+import 'package:media_kit_video/media_kit_video.dart';
+
+import '../player/language_pref.dart';
+import '../player/tv_video.dart';
+import '../player/next_episode.dart';
+import '../player/playback_metrics.dart';
+import '../player/video_prefs.dart';
+import '../player/watch_history.dart';
+import '../src/rust/api/catalog.dart' as catalog;
+import '../src/rust/api/player.dart' as engine;
+import '../util/device.dart';
+import '../widgets/common.dart';
+import '../widgets/loading_logo.dart';
+import '../widgets/player_controls.dart';
+import '../widgets/side_nav.dart' show accent;
+import '../util/app_error.dart';
+
+/// Toca um stream: torrent (pelo motor do app, com os trackers do Voltz)
+/// ou link direto (https).
+class PlayerPage extends StatefulWidget {
+  const PlayerPage({
+    super.key,
+    required this.title,
+    required this.stream,
+    this.backdrop,
+    this.logo,
+    this.target,
+  });
+
+  final String title;
+  final catalog.StreamItem stream;
+
+  /// Imagem de fundo e logo do título, para a tela de carregamento.
+  final String? backdrop;
+  final String? logo;
+
+  /// Título/episódio sendo assistido: guarda o progresso no "Continuar
+  /// assistindo" e retoma de onde parou. Sem ele (link colado), nada é guardado.
+  final WatchTarget? target;
+
+  @override
+  State<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends State<PlayerPage> {
+  late final Player _player = Player();
+  late final VideoController _video = VideoController(_player, configuration: videoOutput());
+  final _videoKey = GlobalKey<VideoState>();
+  VideoPrefs _prefs = VideoPrefs.load();
+  late final PlayerHud _hud = PlayerHud(_prefs);
+  PlaybackMetrics? _metrics;
+  final _sinceOpen = Stopwatch()..start();
+  Timer? _nextErrorTimer;
+
+  String? _hash; // reprodução no motor (só torrents)
+  engine.StreamStatus? _status;
+  String? _error;
+  bool _opened = false; // o player já recebeu a URL
+  bool _closing = false;
+  Timer? _poll;
+
+  // Tela de carregamento: some quando o primeiro quadro do vídeo aparece.
+  double _progress = 0.03;
+  bool _videoShown = false;
+  bool _resumeChecked = false;
+  final _subs = <StreamSubscription<Object?>>[];
+  Timer? _saveTimer;
+  Timer? _decoderTimer;
+  bool _slowFormatWarned = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _MobileScreen.enter();
+    _start();
+    _findNext();
+  }
+
+  /// Séries: descobre o próximo episódio (lista do cache do core, sem esperar).
+  Future<void> _findNext() async {
+    final target = widget.target;
+    if (target == null || target.season == null) return;
+    try {
+      final next = await findNextEpisode(target);
+      if (mounted) _hud.next = next;
+    } catch (_) {
+      // Sem lista de episódios: só não aparece o botão.
+    }
+  }
+
+  /// Escolhe a fonte do próximo episódio e troca esta tela pela dele.
+  Future<void> _playNext() async {
+    final next = _hud.next;
+    if (next == null || _hud.nextLoading) return;
+    _hud.setNextLoading(true);
+    try {
+      final stream = await pickStreamFor(next, widget.stream, preferPt: _prefs.preferPtAudio);
+      if (!mounted) return;
+      if (stream == null) {
+        _showNextError('Nenhuma fonte encontrada para ${next.code}.');
+        return;
+      }
+      _saveProgress();
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => PlayerPage(
+            title: next.playerTitle,
+            stream: stream,
+            backdrop: widget.backdrop,
+            logo: widget.logo,
+            target: next.target,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) _showNextError('Não foi possível abrir ${next.code}.');
+    }
+  }
+
+  void _showNextError(String message) {
+    _hud.setNextLoading(false, error: message);
+    _nextErrorTimer?.cancel();
+    _nextErrorTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) _hud.setNextLoading(false);
+    });
+  }
+
+  /// Legenda em português escolhida sozinha quando o arquivo tiver (libmpv
+  /// `slang`); com "PT-BR primeiro" ligado, o áudio também (`alang`): num
+  /// lançamento com áudio duplo, já começa dublado.
+  Future<void> _configurePlayer() async {
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      await platform.setProperty('slang', ptLanguages);
+      if (_prefs.preferPtAudio) await platform.setProperty('alang', ptLanguages);
+    }
+  }
+
+  Future<void> _start() async {
+    final s = widget.stream;
+    try {
+      await _configurePlayer();
+      if (s.isTorrent && s.infoHash != null) {
+        final hash = await engine.startStream(
+          infoHash: s.infoHash!,
+          fileIdx: s.fileIdx,
+          sources: s.sources,
+          name: widget.title,
+        );
+        if (!mounted) {
+          await engine.stopStream(hash: hash);
+          return;
+        }
+        _hash = hash;
+        _poll = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
+        _refresh();
+      } else if (s.url != null) {
+        _bump(0.4);
+        await _openMedia(s.url!);
+      } else {
+        setState(() => _error = 'Este stream não tem link que o app saiba tocar.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  Future<void> _refresh() async {
+    final hash = _hash;
+    if (hash == null || _closing) return;
+    try {
+      final status = await engine.streamStatus(hash: hash);
+      if (!mounted) return;
+      setState(() => _status = status);
+      _hud.status = status;
+      if (status.state == 'connecting') {
+        // Até 40%: achar pares e receber a lista de arquivos do torrent.
+        final peers = (status.peersLive / 8).clamp(0.0, 1.0);
+        _bump(0.05 + (status.peersSeen > 0 ? 0.08 : 0) + 0.27 * peers);
+      }
+      if (status.state == 'error') {
+        _poll?.cancel();
+        setState(() => _error = status.error ?? 'falha ao conectar');
+      } else if (status.state == 'ready' && !_opened && status.url != null) {
+        await _openMedia(status.url!);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    }
+  }
+
+  /// O carregamento só anda para a frente.
+  void _bump(double value) {
+    if (value > _progress && mounted) setState(() => _progress = value.clamp(0.0, 1.0));
+  }
+
+  /// Abre o vídeo no player e acompanha o buffer até o primeiro quadro.
+  Future<void> _openMedia(String url) async {
+    setState(() => _opened = true);
+    _bump(0.45);
+    final stream = _player.stream;
+    _subs.add(
+      stream.buffer.listen((buffer) {
+        // De 45% a 100%: alguns segundos de vídeo no buffer.
+        final ahead = buffer - _player.state.position;
+        _bump(0.45 + 0.5 * (ahead.inMilliseconds / 4000).clamp(0.0, 1.0));
+      }),
+    );
+    _subs.add(stream.duration.listen((_) => _maybeResume()));
+    _subs.add(
+      stream.position.listen((pos) {
+        if (!_videoShown && pos > Duration.zero && !_player.state.buffering) {
+          _metrics?.markFirstFrame();
+          setState(() {
+            _progress = 1;
+            _videoShown = true;
+          });
+          _watchDecoder();
+        }
+      }),
+    );
+    _metrics = PlaybackMetrics(_player, _sinceOpen)..attach();
+    _hud.metrics = _metrics;
+    await _player.open(Media(url));
+    _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _saveProgress());
+  }
+
+  /// TV: logo que o vídeo começa, e depois de vez em quando (ao voltar de outro
+  /// app a saída de vídeo é refeita), confere se o decodificador da TV assumiu.
+  void _watchDecoder() {
+    if (!Device.isTv) return;
+    Future<void> check() async {
+      try {
+        final info = await checkTvDecoder(_player);
+        if (!mounted || _closing || info == null) return;
+        _hud.decoder = info.label;
+        if (!info.hardware && !_slowFormatWarned) {
+          _slowFormatWarned = true;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              duration: Duration(seconds: 8),
+              content: Text(
+                'Esta TV não decodifica este formato, e o vídeo pode travar. '
+                'Prefira uma opção em 1080p com H.264 ou HEVC (x265).',
+              ),
+            ),
+          );
+        }
+      } catch (_) {
+        // Player fechando.
+      }
+    }
+
+    _decoderTimer = Timer(const Duration(seconds: 3), () {
+      check();
+      _decoderTimer = Timer.periodic(const Duration(seconds: 10), (_) => check());
+    });
+  }
+
+  /// Volta para onde parou da última vez (se foi depois do começo e antes do fim).
+  void _maybeResume() {
+    final target = widget.target;
+    final duration = _player.state.duration;
+    if (_resumeChecked || target == null || duration <= Duration.zero) return;
+    _resumeChecked = true;
+    final pos = WatchHistory.instance.resumePosition(target.videoId);
+    if (pos != null && pos >= WatchHistory.minPosition && pos < duration * WatchHistory.finishedAt) {
+      _player.seek(pos);
+    }
+  }
+
+  void _saveProgress() {
+    final target = widget.target;
+    if (target == null || !_videoShown) return;
+    WatchHistory.instance.record(
+      target,
+      widget.stream,
+      _player.state.position,
+      _player.state.duration,
+      watched: _metrics?.watched ?? Duration.zero,
+    );
+  }
+
+  /// Manda as métricas para o histórico da fonte (só torrents que tocaram).
+  void _reportMetrics() {
+    final m = _metrics;
+    final infoHash = widget.stream.infoHash;
+    if (m == null || m.ttff == null || !widget.stream.isTorrent || infoHash == null) return;
+    engine.reportPlayback(
+      infoHash: infoHash,
+      ttffMs: m.ttff!.inMilliseconds,
+      watchedMs: m.watched.inMilliseconds,
+      stalls: m.stalls,
+      stallMs: m.stallTime.inMilliseconds,
+      seekAvgMs: m.seekAverage?.inMilliseconds ?? -1,
+    );
+  }
+
+  @override
+  void dispose() {
+    _MobileScreen.leave();
+    _closing = true;
+    _saveProgress();
+    _reportMetrics();
+    _metrics?.dispose();
+    _saveTimer?.cancel();
+    _decoderTimer?.cancel();
+    for (final sub in _subs) {
+      sub.cancel();
+    }
+    _poll?.cancel();
+    _nextErrorTimer?.cancel();
+    _hud.dispose();
+    _player.dispose();
+    final hash = _hash;
+    // Para o torrent e apaga o que foi baixado (sem esperar a tela fechar).
+    if (hash != null) engine.stopStream(hash: hash);
+    super.dispose();
+  }
+
+  // `pop` direto: o Voltar da TV (que antes fecha painel e botões) é outro caminho.
+  void _back() => Navigator.of(context).pop();
+
+  /// Guarda e aplica as preferências (a tela cheia já aplicou na cópia dela).
+  void _applyPrefs(VideoPrefs prefs) {
+    _prefs = prefs;
+    _hud.prefs = prefs;
+    _videoKey.currentState?.update(fit: prefs.fit, subtitleViewConfiguration: prefs.subtitles);
+    // Grava a legenda; o aspecto é só deste vídeo (o próximo abre em Original).
+    prefs.copyWith(aspect: VideoAspect.original).save();
+  }
+
+  /// Série: "Nome da série" em cima e "T1E3 · Título" embaixo.
+  (String, String?) get _titles {
+    final t = widget.target;
+    if (t != null && t.season != null && t.episode != null) {
+      final ep = 'T${t.season}E${t.episode}';
+      return (t.name, t.episodeTitle == null ? ep : '$ep · ${t.episodeTitle}');
+    }
+    return (widget.title, null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: _ErrorView(message: _error!, onBack: _back),
+      );
+    }
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // O vídeo já fica embaixo enquanto carrega; a tela de carregamento
+          // some com fade quando o primeiro quadro aparece.
+          if (_opened) _videoView(),
+          IgnorePointer(
+            ignoring: _videoShown,
+            child: AnimatedOpacity(
+              opacity: _videoShown ? 0 : 1,
+              duration: Motion.slow,
+              curve: Motion.curve,
+              child: _LoadingView(
+                title: widget.title,
+                logoTitle: widget.target?.name ?? widget.title,
+                logo: widget.logo,
+                backdrop: widget.backdrop,
+                status: _status,
+                opened: _opened,
+                progress: _progress,
+                onBack: _back,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _videoView() {
+    final (title, subtitle) = _titles;
+    return Video(
+      key: _videoKey,
+      controller: _video,
+      fit: _prefs.fit,
+      subtitleViewConfiguration: _prefs.subtitles,
+      // Controles próprios; o mesmo construtor serve para a tela cheia.
+      controls: (state) => PlayerControls(
+        videoState: state,
+        player: _player,
+        hud: _hud,
+        title: title,
+        subtitle: subtitle,
+        onBack: _back,
+        onPrefs: _applyPrefs,
+        onPlayNext: _playNext,
+      ),
+    );
+  }
+}
+
+/// Tela de carregamento: fundo do título escurecido, logo no centro
+/// pulsando e ganhando cor conforme carrega, e o andamento real do motor.
+class _LoadingView extends StatelessWidget {
+  const _LoadingView({
+    required this.title,
+    required this.logoTitle,
+    required this.logo,
+    required this.backdrop,
+    required this.status,
+    required this.opened,
+    required this.progress,
+    required this.onBack,
+  });
+
+  final String title;
+  final String logoTitle;
+  final String? logo;
+  final String? backdrop;
+  final engine.StreamStatus? status;
+  final bool opened;
+  final double progress;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = status;
+    final message = opened
+        ? 'Carregando o vídeo…'
+        : s == null
+        ? 'Iniciando o motor…'
+        : s.peersSeen == 0
+        ? 'Procurando pares…'
+        : s.peersLive == 0
+        ? 'Conectando aos pares…'
+        : 'Recebendo informações do torrent…';
+    final details = s == null
+        ? null
+        : '${s.peersSeen} encontrados  ·  ${s.peersLive} conectados  ·  ${s.seeders} seeders'
+              '${opened ? '  ·  ${s.downSpeed.toStringAsFixed(1)} MiB/s' : ''}';
+    return ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (backdrop != null)
+            Opacity(
+              opacity: 0.3,
+              child: NetImage(url: backdrop, icon: Icons.image),
+            ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(radius: 1.1, colors: [Color(0x33000000), Color(0xCC000000)]),
+            ),
+          ),
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LoadingLogo(title: logoTitle, logo: logo, progress: progress),
+                  const SizedBox(height: 36),
+                  AnimatedSwitcher(
+                    duration: Motion.medium,
+                    child: Text(
+                      message,
+                      key: ValueKey(message),
+                      style: theme.textTheme.titleMedium?.copyWith(color: Colors.white70),
+                    ),
+                  ),
+                  if (details != null) ...[
+                    const SizedBox(height: 6),
+                    Text(details, style: theme.textTheme.labelMedium?.copyWith(color: Colors.white38)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          // Topo: voltar e título, como no player.
+          Positioned(
+            top: 18,
+            left: 18,
+            right: 18,
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Cancelar',
+                  onPressed: onBack,
+                  icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Barra fina de progresso embaixo.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: progress),
+              duration: const Duration(milliseconds: 700),
+              curve: Curves.easeOutCubic,
+              builder: (context, v, _) => LinearProgressIndicator(
+                value: v,
+                minHeight: 3,
+                color: accent,
+                backgroundColor: Colors.white10,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ErrorView extends StatelessWidget {
+  const _ErrorView({required this.message, required this.onBack});
+
+  final String message;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final e = AppError.from(message);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline_rounded, size: 56, color: theme.colorScheme.error),
+            const SizedBox(height: 16),
+            Text(
+              'Falha ao tocar · erro ${e.code}',
+              style: theme.textTheme.headlineSmall?.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              e.hint == null ? e.message : '${e.message}\n${e.hint}',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyLarge?.copyWith(color: Colors.white70),
+            ),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              autofocus: true,
+              onPressed: onBack,
+              icon: const Icon(Icons.arrow_back_rounded),
+              label: const Text('Voltar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Android: deitado e sem as barras do sistema enquanto houver player aberto.
+/// Conta as telas porque, no próximo episódio, a nova abre antes de a
+/// anterior fechar.
+abstract final class _MobileScreen {
+  static int _open = 0;
+
+  static void enter() {
+    if (!Device.isAndroid || _open++ > 0) return;
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (!Device.isTv) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
+  }
+
+  static void leave() {
+    if (!Device.isAndroid || --_open > 0) return;
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (!Device.isTv) SystemChrome.setPreferredOrientations([]);
+  }
+}

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["core", "net", "updater", "addons", "probe", "engine", "bridge"]
+# Cópia do librqbit com um patch pequeno (buffer de streaming); não é membro.
+exclude = ["vendor"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+
+# librqbit 9.1.0 com o buffer antecipado do streaming proporcional ao arquivo
+# (ver vendor/librqbit/src/torrent_state/streaming.rs, "Voltz").
+[patch.crates-io]
+librqbit = { path = "vendor/librqbit" }

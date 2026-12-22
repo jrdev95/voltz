@@ -1,0 +1,278 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../src/rust/api/settings.dart' as settings;
+import '../util/time.dart';
+import '../widgets/common.dart';
+import '../widgets/side_nav.dart' show accent;
+
+/// Painel: como as reproduções estão indo neste PC — quanto demora para
+/// começar, se trava, velocidade e pares — e a lista das últimas sessões.
+/// Tudo medido aqui; nada sai do computador.
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({super.key});
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  late settings.SessionSummary _summary = settings.sessionSummary();
+  late List<settings.SessionEntry> _sessions = settings.sessionList();
+
+  void _reload() => setState(() {
+    _summary = settings.sessionSummary();
+    _sessions = settings.sessionList();
+  });
+
+  Future<void> _clear() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Apagar o registro de sessões?'),
+        content: const Text(
+          'O Painel volta a ficar vazio. O histórico que dá nota às fontes e o '
+          '"Continuar assistindo" não são afetados.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apagar')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await settings.clearSessionLog();
+    if (mounted) _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _summary;
+    final ok = s.sessions - s.failed;
+    return Scaffold(
+      body: PageBody(
+        maxWidth: 1080,
+        children: [
+          PageHeader(
+            icon: Icons.insights_rounded,
+            title: 'Painel',
+            subtitle: s.sessions == 0
+                ? 'As estatísticas aparecem depois que você assistir algo'
+                : 'Últimas ${s.sessions} reproduções neste PC',
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(tooltip: 'Atualizar', onPressed: _reload, icon: const Icon(Icons.refresh_rounded)),
+                if (s.sessions > 0)
+                  IconButton(
+                    tooltip: 'Apagar registro',
+                    onPressed: _clear,
+                    icon: const Icon(Icons.delete_outline_rounded),
+                  ),
+              ],
+            ),
+          ),
+          if (s.sessions == 0)
+            const EmptyState(
+              icon: Icons.insights_rounded,
+              message: 'Nenhuma reprodução registrada ainda.\nAssista a algo e volte aqui.',
+            )
+          else ...[
+            LayoutBuilder(
+              builder: (context, c) {
+                final cols = c.maxWidth > 900 ? 3 : (c.maxWidth > 560 ? 2 : 1);
+                final w = (c.maxWidth - (cols - 1) * 14) / cols;
+                final cards = [
+                  _Stat(
+                    icon: Icons.play_circle_outline_rounded,
+                    label: 'Reproduções',
+                    value: '$ok',
+                    hint: s.failed == 0 ? 'nenhuma falhou' : '${s.failed} não chegaram a tocar',
+                    good: s.failed == 0,
+                  ),
+                  _Stat(
+                    icon: Icons.timer_outlined,
+                    label: 'Início típico',
+                    value: s.medianTtffMs < 0 ? '—' : _secs(s.medianTtffMs.toInt()),
+                    hint: 'do clique até o primeiro quadro',
+                    good: s.medianTtffMs >= 0 && s.medianTtffMs < 8000,
+                  ),
+                  _Stat(
+                    icon: Icons.pause_circle_outline_rounded,
+                    label: 'Tempo travado',
+                    value: s.stallRatio < 0 ? '—' : '${(s.stallRatio * 100).toStringAsFixed(1)}%',
+                    hint: s.stallRatio < 0 ? 'assista mais para medir' : 'do tempo assistido',
+                    good: s.stallRatio >= 0 && s.stallRatio < 0.01,
+                  ),
+                  _Stat(
+                    icon: Icons.speed_rounded,
+                    label: 'Velocidade típica',
+                    value: s.medianSpeedMibs < 0 ? '—' : '${_num(s.medianSpeedMibs)} MiB/s',
+                    hint: 'média de cada sessão',
+                  ),
+                  _Stat(
+                    icon: Icons.hub_rounded,
+                    label: 'Pares conectados',
+                    value: s.medianPeakPeers < 0 ? '—' : '${s.medianPeakPeers}',
+                    hint: 'pico típico por vídeo',
+                  ),
+                  _Stat(
+                    icon: Icons.schedule_rounded,
+                    label: 'Tempo assistido',
+                    value: _duration(s.watchedMs.toInt()),
+                    hint: 'somando as sessões',
+                  ),
+                ];
+                return Wrap(
+                  spacing: 14,
+                  runSpacing: 14,
+                  children: [for (final card in cards) SizedBox(width: w, child: card)],
+                );
+              },
+            ),
+            const SizedBox(height: 24),
+            SectionCard(
+              icon: Icons.history_rounded,
+              title: 'Últimas sessões',
+              subtitle: 'Passe o mouse para ver detalhes.',
+              child: Column(children: [for (final e in _sessions.take(60)) _SessionRow(entry: e)]),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+String _num(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
+
+String _secs(int ms) => '${_num(ms / 1000)} s';
+
+String _duration(int ms) {
+  final d = Duration(milliseconds: ms);
+  if (d.inHours > 0) return '${d.inHours} h ${d.inMinutes.remainder(60)} min';
+  return '${d.inMinutes} min';
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.icon, required this.label, required this.value, required this.hint, this.good});
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final String hint;
+
+  /// Verde quando bom; neutro quando não há critério.
+  final bool? good;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = good == true ? const Color(0xFF3DDC84) : accent;
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: color),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 2),
+                Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
+                Text(
+                  hint,
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SessionRow extends StatelessWidget {
+  const _SessionRow({required this.entry});
+
+  final settings.SessionEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final e = entry;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final chips = <String>[
+      if (e.failed) 'não tocou',
+      if (!e.failed && e.ttffMs >= 0) 'início ${_secs(e.ttffMs.toInt())}',
+      if (!e.failed && e.avgSpeedMibs >= 0) '${_num(e.avgSpeedMibs)} MiB/s',
+      if (e.peakPeers > 0) '${e.peakPeers} pares',
+      if (!e.failed && e.watchedMs > 0) _duration(e.watchedMs.toInt()),
+      if (e.stalls > 0) '${e.stalls} ${e.stalls == 1 ? 'travada' : 'travadas'}',
+    ];
+    final tip = [
+      'Começou ${relativeTime(e.startedAt.toInt())}',
+      if (e.readyMs >= 0) 'Torrent pronto em ${_secs(e.readyMs.toInt())}',
+      if (e.ttffMs >= 0) 'Primeiro quadro em ${_secs(e.ttffMs.toInt())}',
+      if (e.stallMs > 0) 'Travado por ${_secs(e.stallMs.toInt())}',
+      if (e.trackers > 0) '${e.trackers} trackers usados',
+      'Torrent ${e.infoHash.length > 12 ? e.infoHash.substring(0, 12) : e.infoHash}…',
+    ].join('\n');
+    final Color dot = e.failed
+        ? const Color(0xFFFF6B6B)
+        : e.stalls == 0
+        ? const Color(0xFF3DDC84)
+        : const Color(0xFFFFB74D);
+    return Tooltip(
+      message: tip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(shape: BoxShape.circle, color: dot),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    e.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  Text(chips.join('  ·  '), style: muted),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(relativeTime(e.startedAt.toInt()), style: muted),
+          ],
+        ),
+      ),
+    );
+  }
+}

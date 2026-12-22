@@ -1,0 +1,12 @@
+[package]
+name = "trackerboost-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Núcleo do Voltz: magnets e listas de trackers"
+
+[dependencies]
+# Parser de URL seguindo o padrão WHATWG; também faz a codificação percent-encoding.
+url = "2.5"
+# Tipos de erro legíveis sem boilerplate.
+thiserror = "2"

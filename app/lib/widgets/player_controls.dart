@@ -1,0 +1,1751 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart' show NativePlayer, Player, SubtitleTrack;
+import 'package:media_kit_video/media_kit_video.dart' show VideoState;
+
+import '../player/next_episode.dart';
+import '../player/playback_metrics.dart';
+import '../player/tracks.dart';
+import '../player/video_prefs.dart';
+import '../src/rust/api/player.dart' as engine;
+import '../util/device.dart';
+import '../util/tv.dart';
+import 'common.dart';
+import 'pressable.dart';
+import 'side_nav.dart' show accent;
+
+/// Estado que a página do player compartilha com os controles. Os controles
+/// também aparecem na tela cheia (outra rota), então leem daqui em vez de
+/// depender de rebuild da página.
+class PlayerHud extends ChangeNotifier {
+  PlayerHud(this._prefs);
+
+  engine.StreamStatus? _status;
+  NextEpisode? _next;
+  bool _nextLoading = false;
+  String? _nextError;
+  VideoPrefs _prefs;
+  PlaybackMetrics? _metrics;
+
+  /// Métricas da sessão (existe depois que a mídia abre).
+  PlaybackMetrics? get metrics => _metrics;
+
+  set metrics(PlaybackMetrics? v) {
+    _metrics = v;
+    notifyListeners();
+  }
+
+  /// TV: formato e quem decodifica o vídeo.
+  String? get decoder => _decoder;
+  String? _decoder;
+
+  set decoder(String? v) {
+    if (v == _decoder) return;
+    _decoder = v;
+    notifyListeners();
+  }
+
+  engine.StreamStatus? get status => _status;
+  NextEpisode? get next => _next;
+  bool get nextLoading => _nextLoading;
+  String? get nextError => _nextError;
+  VideoPrefs get prefs => _prefs;
+
+  set status(engine.StreamStatus? v) {
+    _status = v;
+    notifyListeners();
+  }
+
+  set next(NextEpisode? v) {
+    _next = v;
+    notifyListeners();
+  }
+
+  void setNextLoading(bool loading, {String? error}) {
+    _nextLoading = loading;
+    _nextError = error;
+    notifyListeners();
+  }
+
+  set prefs(VideoPrefs v) {
+    _prefs = v;
+    notifyListeners();
+  }
+}
+
+enum _Panel { audio, subtitles, style, screen }
+
+/// Controles do player: faixas em degradê em cima e embaixo que somem com o
+/// mouse parado, barra de tempo com o que já carregou e prévia do tempo,
+/// ±10 s, volume, próximo episódio, painel lateral (áudio, legendas, estilo
+/// da legenda e aspecto) e atalhos de teclado.
+class PlayerControls extends StatefulWidget {
+  const PlayerControls({
+    super.key,
+    required this.videoState,
+    required this.player,
+    required this.hud,
+    required this.title,
+    this.subtitle,
+    required this.onBack,
+    required this.onPrefs,
+    required this.onPlayNext,
+  });
+
+  final VideoState videoState;
+  final Player player;
+  final PlayerHud hud;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onBack;
+  final ValueChanged<VideoPrefs> onPrefs;
+
+  /// Toca o próximo episódio (a página escolhe a fonte e troca de tela).
+  final VoidCallback onPlayNext;
+
+  @override
+  State<PlayerControls> createState() => _PlayerControlsState();
+}
+
+class _PlayerControlsState extends State<PlayerControls> {
+  static final _hideAfter = Duration(seconds: Device.isTv ? 5 : 3);
+  static const _nextCardAt = Duration(seconds: 40);
+  static const _countdownFrom = 10;
+
+  // Com o foco aqui, as teclas comandam o vídeo; num botão, navegam entre eles.
+  // Fora da navegação por setas: ocupa a tela toda, e do play a seta para o lado
+  // acharia este "botão" gigante antes dos de áudio e legenda.
+  final _focus = FocusNode(skipTraversal: true);
+  final _playFocus = FocusNode();
+  final _panelFocus = FocusScopeNode();
+  final _nextFocus = FocusNode();
+  final _subs = <StreamSubscription<Object?>>[];
+  Timer? _hideTimer;
+  bool _visible = true;
+  _Panel? _panel;
+
+  Duration _position = Duration.zero;
+  Duration _duration = Duration.zero;
+  Duration _buffer = Duration.zero;
+  bool _playing = false;
+  bool _buffering = true;
+  double _volume = 100;
+  double _volumeBeforeMute = 100;
+
+  // Animação de toque no centro (play/pause/±10).
+  IconData? _feedback;
+  int _feedbackId = 0;
+
+  /// Atraso da legenda (ms): positivo = legenda aparece depois. Começa em 0
+  /// em todo vídeo.
+  int _subDelayMs = 0;
+
+  // Cartão do próximo episódio.
+  bool _nextDismissed = false;
+  int? _countdown;
+  Timer? _countdownTimer;
+
+  TapDownDetails? _doubleTap; // onde e com o quê foi o duplo toque
+
+  Player get _p => widget.player;
+
+  @override
+  void initState() {
+    super.initState();
+    final st = _p.state;
+    _position = st.position;
+    _duration = st.duration;
+    _buffer = st.buffer;
+    _playing = st.playing;
+    _buffering = st.buffering;
+    _volume = st.volume;
+    final s = _p.stream;
+    _subs
+      ..add(
+        s.position.listen((v) {
+          _onTime(_position, v, () => _position = v);
+          _checkNextCard();
+        }),
+      )
+      ..add(s.duration.listen((v) => setState(() => _duration = v)))
+      ..add(s.buffer.listen((v) => _onTime(_buffer, v, () => _buffer = v)))
+      ..add(
+        s.playing.listen((v) {
+          setState(() => _playing = v);
+          _wake();
+        }),
+      )
+      ..add(s.buffering.listen((v) => setState(() => _buffering = v)))
+      ..add(s.volume.listen((v) => setState(() => _volume = v)))
+      ..add(s.tracks.listen((_) => setState(() {})))
+      ..add(s.track.listen((_) => setState(() {})))
+      ..add(
+        s.completed.listen((done) {
+          if (done && widget.hud.next != null && !_nextDismissed && _isTop) _playNext();
+        }),
+      );
+    widget.hud.addListener(_onHud);
+    // O foco entrou ou saiu dos botões: muda o destaque da barra de tempo e o
+    // que o Voltar faz.
+    _focus.addListener(_onHud);
+    _wake();
+  }
+
+  @override
+  void dispose() {
+    for (final sub in _subs) {
+      sub.cancel();
+    }
+    widget.hud.removeListener(_onHud);
+    _hideTimer?.cancel();
+    _countdownTimer?.cancel();
+    _focus.dispose();
+    _playFocus.dispose();
+    _panelFocus.dispose();
+    _nextFocus.dispose();
+    super.dispose();
+  }
+
+  void _onHud() {
+    if (mounted) setState(() {});
+  }
+
+  /// Posição e buffer chegam dezenas de vezes por segundo. Na TV, só redesenha
+  /// com os controles à vista, e no máximo duas vezes por segundo.
+  void _onTime(Duration before, Duration now, VoidCallback apply) {
+    if (!Device.isTv) return setState(apply);
+    apply();
+    final shown = _visible || !_playing || _panel != null;
+    if (shown && before.inMilliseconds ~/ 500 != now.inMilliseconds ~/ 500) setState(() {});
+  }
+
+  /// Mostra os controles e agenda o sumiço (só tocando e sem painel aberto).
+  void _wake() {
+    _hideTimer?.cancel();
+    if (!_visible) setState(() => _visible = true);
+    _hideTimer = Timer(_hideAfter, () {
+      if (!mounted || !_playing || _panel != null) return;
+      setState(() => _visible = false);
+      // O botão em foco some junto: as teclas voltam a comandar o vídeo.
+      if (_countdown == null && _focus.hasFocus && !_focus.hasPrimaryFocus) _focus.requestFocus();
+    });
+  }
+
+  void _flash(IconData icon) => setState(() {
+    _feedback = icon;
+    _feedbackId++;
+  });
+
+  void _togglePlay() {
+    _p.playOrPause();
+    _flash(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded);
+    _wake();
+  }
+
+  void _seekBy(int seconds) {
+    var target = _position + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    if (_duration > Duration.zero && target > _duration) target = _duration;
+    widget.hud.metrics?.onSeekRequested(target);
+    _p.seek(target);
+    _flash(seconds < 0 ? Icons.replay_10_rounded : Icons.forward_10_rounded);
+    _wake();
+  }
+
+  void _setVolume(double v) {
+    _p.setVolume(v.clamp(0, 100));
+    _wake();
+  }
+
+  void _toggleMute() {
+    if (_volume > 0) {
+      _volumeBeforeMute = _volume;
+      _setVolume(0);
+    } else {
+      _setVolume(_volumeBeforeMute > 0 ? _volumeBeforeMute : 100);
+    }
+  }
+
+  Future<void> _toggleFullscreen() async {
+    await widget.videoState.toggleFullscreen();
+  }
+
+  void _openPanel(_Panel panel) {
+    if (_panel == panel) return _closePanel();
+    final viaKeys = !_focus.hasPrimaryFocus;
+    setState(() => _panel = panel);
+    _wake();
+    // Aberto pelo teclado/controle: o foco entra no painel.
+    if (viaKeys) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _panel != null) _panelFocus.nextFocus();
+      });
+    }
+  }
+
+  void _closePanel() {
+    final hadFocus = _panelFocus.hasFocus;
+    setState(() => _panel = null);
+    if (hadFocus) (Device.isTv ? _playFocus : _focus).requestFocus();
+    _wake();
+  }
+
+  /// Botão Voltar do Android: fecha o painel, depois esconde os botões e só
+  /// então sai do vídeo.
+  void _onSystemBack() {
+    if (_panel != null) {
+      _closePanel();
+    } else {
+      _focus.requestFocus();
+      setState(() => _visible = false);
+    }
+  }
+
+  /// Ajusta o atraso da legenda no mpv (`sub-delay`, em segundos).
+  void _setSubDelay(int ms) {
+    final v = ms.clamp(-10000, 10000);
+    setState(() => _subDelayMs = v);
+    final platform = _p.platform;
+    if (platform is NativePlayer) {
+      platform.setProperty('sub-delay', (v / 1000).toStringAsFixed(3));
+    }
+    _wake();
+  }
+
+  void _setPrefs(VideoPrefs prefs) {
+    // Aplica no vídeo desta tela (normal ou cheia) e avisa a página.
+    widget.videoState.update(fit: prefs.fit, subtitleViewConfiguration: prefs.subtitles);
+    widget.onPrefs(prefs);
+  }
+
+  // ---------- Próximo episódio ----------
+
+  /// Em tela cheia há outra cópia dos controles por cima desta; só a de cima
+  /// cuida da contagem e do próximo episódio.
+  bool get _isTop => ModalRoute.of(context)?.isCurrent ?? true;
+
+  void _checkNextCard() {
+    if (!_isTop) return;
+    final next = widget.hud.next;
+    final remaining = _duration - _position;
+    final near = next != null && _duration > Duration.zero && remaining <= _nextCardAt;
+    if (near && !_nextDismissed && _countdown == null && _playing) {
+      setState(() => _countdown = _countdownFrom);
+      if (Device.isTv) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _countdown != null) _nextFocus.requestFocus();
+        });
+      }
+      _countdownTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
+        if (!_playing) return; // pausado: a contagem espera
+        final c = (_countdown ?? 1) - 1;
+        if (c <= 0) {
+          t.cancel();
+          _playNext();
+        } else {
+          setState(() => _countdown = c);
+        }
+      });
+    } else if (!near && _countdown != null) {
+      // Voltou no tempo: o cartão some e pode aparecer de novo depois.
+      _countdownTimer?.cancel();
+      setState(() => _countdown = null);
+    }
+  }
+
+  void _dismissNext() {
+    _countdownTimer?.cancel();
+    setState(() {
+      _nextDismissed = true;
+      _countdown = null;
+    });
+    _focus.requestFocus();
+  }
+
+  Future<void> _playNext() async {
+    _countdownTimer?.cancel();
+    setState(() => _countdown = null);
+    if (widget.videoState.isFullscreen()) await widget.videoState.exitFullscreen();
+    widget.onPlayNext();
+  }
+
+  // ---------- Teclado ----------
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    // Teclas de mídia (controle da TV, teclado, fone) valem sempre.
+    if (e is KeyDownEvent) {
+      if (k == LogicalKeyboardKey.mediaPlayPause ||
+          (k == LogicalKeyboardKey.mediaPlay && !_playing) ||
+          (k == LogicalKeyboardKey.mediaPause && _playing)) {
+        _togglePlay();
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.mediaTrackNext && widget.hud.next != null) {
+        _playNext();
+        return KeyEventResult.handled;
+      }
+    }
+    if (k == LogicalKeyboardKey.mediaFastForward || k == LogicalKeyboardKey.mediaRewind) {
+      _seekBy(k == LogicalKeyboardKey.mediaRewind ? -10 : 10);
+      return KeyEventResult.handled;
+    }
+    // Foco num botão: setas e OK são dele (e os controles seguem visíveis).
+    final navigation =
+        k == LogicalKeyboardKey.arrowLeft ||
+        k == LogicalKeyboardKey.arrowRight ||
+        k == LogicalKeyboardKey.arrowUp ||
+        k == LogicalKeyboardKey.arrowDown ||
+        k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.enter ||
+        k == LogicalKeyboardKey.gameButtonA ||
+        k == LogicalKeyboardKey.space;
+    if (navigation && !node.hasPrimaryFocus) {
+      _wake();
+      // TV: ▲ sai dos botões para a barra de tempo, onde ◀ ▶ avançam e voltam.
+      if (Device.isTv && k == LogicalKeyboardKey.arrowUp && _panel == null && _countdown == null) {
+        _focus.requestFocus();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (k == LogicalKeyboardKey.select ||
+        k == LogicalKeyboardKey.gameButtonA ||
+        k == LogicalKeyboardKey.enter) {
+      if (e is KeyDownEvent) _togglePlay();
+      return KeyEventResult.handled;
+    }
+    // TV: ▼ leva aos botões, ▲ só mostra os controles (o volume é o da TV).
+    if (Device.isTv && (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown)) {
+      _wake();
+      if (k == LogicalKeyboardKey.arrowDown) _playFocus.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.keyK) {
+      if (e is KeyDownEvent) _togglePlay();
+    } else if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.keyJ) {
+      _seekBy(-10);
+    } else if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.keyL) {
+      _seekBy(10);
+    } else if (k == LogicalKeyboardKey.arrowUp) {
+      _setVolume(_volume + 5);
+      _flash(Icons.volume_up_rounded);
+    } else if (k == LogicalKeyboardKey.arrowDown) {
+      _setVolume(_volume - 5);
+      _flash(_volume <= 5 ? Icons.volume_off_rounded : Icons.volume_down_rounded);
+    } else if (k == LogicalKeyboardKey.keyF && e is KeyDownEvent) {
+      _toggleFullscreen();
+    } else if (k == LogicalKeyboardKey.keyM && e is KeyDownEvent) {
+      _toggleMute();
+      _flash(_volume > 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded);
+    } else if (k == LogicalKeyboardKey.keyZ) {
+      _setSubDelay(_subDelayMs - 100);
+      _flash(Icons.subtitles_rounded);
+    } else if (k == LogicalKeyboardKey.keyX) {
+      _setSubDelay(_subDelayMs + 100);
+      _flash(Icons.subtitles_rounded);
+    } else if (k == LogicalKeyboardKey.keyN && e is KeyDownEvent && widget.hud.next != null) {
+      _playNext();
+    } else if (k == LogicalKeyboardKey.escape && e is KeyDownEvent) {
+      if (_panel != null) {
+        _closePanel();
+      } else if (widget.videoState.isFullscreen()) {
+        widget.videoState.exitFullscreen();
+      } else {
+        widget.onBack();
+      }
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  // ---------- Layout ----------
+
+  @override
+  Widget build(BuildContext context) {
+    final hud = widget.hud;
+    final show = _visible || !_playing || _panel != null;
+    final remaining = _duration > _position ? _duration - _position : Duration.zero;
+    final safe = MediaQuery.paddingOf(context);
+    return PopScope(
+      canPop:
+          !Device.isAndroid ||
+          _panel == null && !(Device.isTv && _visible && _playing && !_focus.hasPrimaryFocus),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onSystemBack();
+      },
+      child: Focus(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: MouseRegion(
+          cursor: show ? MouseCursor.defer : SystemMouseCursors.none,
+          onHover: (_) => _wake(),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Mouse: clique pausa/continua, duplo clique alterna a tela cheia.
+              // Toque: um toque mostra/esconde os controles; dois, nos lados,
+              // voltam/avançam 10 s, e no meio pausam.
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) {
+                  _focus.requestFocus();
+                  if (_panel != null) {
+                    _closePanel();
+                  } else if (d.kind == PointerDeviceKind.touch) {
+                    _visible ? setState(() => _visible = false) : _wake();
+                  } else {
+                    _togglePlay();
+                  }
+                },
+                onDoubleTapDown: (d) => _doubleTap = d,
+                onDoubleTap: () {
+                  final d = _doubleTap;
+                  if (d == null || d.kind != PointerDeviceKind.touch) {
+                    if (!Device.isAndroid) _toggleFullscreen();
+                    return;
+                  }
+                  final x = d.localPosition.dx / MediaQuery.sizeOf(context).width;
+                  if (x < 0.35) {
+                    _seekBy(-10);
+                  } else if (x > 0.65) {
+                    _seekBy(10);
+                  } else {
+                    _togglePlay();
+                  }
+                },
+              ),
+              if (_buffering && _playing)
+                const Center(
+                  child: SizedBox.square(
+                    dimension: 56,
+                    child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white70),
+                  ),
+                ),
+              Center(
+                child: _Feedback(key: ValueKey(_feedbackId), icon: _feedback),
+              ),
+              // Faixa de cima: voltar, título e números do motor.
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: _Fade(
+                  visible: show,
+                  child: _TopBar(
+                    title: widget.title,
+                    subtitle: widget.subtitle,
+                    status: hud.status,
+                    metrics: [?hud.metrics?.summary, ?hud.decoder].join('  ·  '),
+                    onBack: widget.onBack,
+                  ),
+                ),
+              ),
+              // Faixa de baixo: tempo e botões.
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _Fade(
+                  visible: show,
+                  child: Container(
+                    padding: isCompact(context)
+                        ? const EdgeInsets.fromLTRB(12, 70, 12, 12)
+                        : EdgeInsets.fromLTRB(28 + safe.left, 70, 28 + safe.right, 18),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x00000000), Color(0xB3000000), Color(0xE6000000)],
+                        stops: [0, 0.55, 1],
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            _TimeText(formatClock(_position)),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: _SeekBar(
+                                position: _position,
+                                duration: _duration,
+                                buffer: _buffer,
+                                selected: Device.isTv && _focus.hasPrimaryFocus,
+                                onSeek: (d) {
+                                  widget.hud.metrics?.onSeekRequested(d);
+                                  _p.seek(d);
+                                  _wake();
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            _TimeText('-${formatClock(remaining)}'),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            _RoundButton(
+                              icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              tooltip: _playing ? 'Pausar (espaço)' : 'Tocar (espaço)',
+                              onPressed: _togglePlay,
+                              focusNode: _playFocus,
+                              size: 52,
+                              filled: true,
+                            ),
+                            const SizedBox(width: 6),
+                            _RoundButton(
+                              icon: Icons.replay_10_rounded,
+                              tooltip: 'Voltar 10 s (←)',
+                              onPressed: () => _seekBy(-10),
+                            ),
+                            _RoundButton(
+                              icon: Icons.forward_10_rounded,
+                              tooltip: 'Avançar 10 s (→)',
+                              onPressed: () => _seekBy(10),
+                            ),
+                            if (hud.next != null)
+                              _RoundButton(
+                                icon: Icons.skip_next_rounded,
+                                tooltip: 'Próximo episódio: ${hud.next!.code} (N)',
+                                onPressed: _playNext,
+                                busy: hud.nextLoading,
+                              ),
+                            // No Android, o volume é o do aparelho e o vídeo já
+                            // ocupa a tela toda.
+                            if (!Device.isAndroid) const SizedBox(width: 4),
+                            if (!Device.isAndroid)
+                              _VolumeControl(
+                                volume: _volume,
+                                onChanged: _setVolume,
+                                onToggleMute: _toggleMute,
+                              ),
+                            const Spacer(),
+                            _RoundButton(
+                              icon: Icons.graphic_eq_rounded,
+                              tooltip: 'Áudio',
+                              onPressed: () => _openPanel(_Panel.audio),
+                              active: _panel == _Panel.audio,
+                            ),
+                            _RoundButton(
+                              icon: Icons.subtitles_rounded,
+                              tooltip: 'Legendas',
+                              onPressed: () => _openPanel(_Panel.subtitles),
+                              active: _panel == _Panel.subtitles || _panel == _Panel.style,
+                            ),
+                            _RoundButton(
+                              icon: Icons.aspect_ratio_rounded,
+                              tooltip: 'Aspecto da tela',
+                              onPressed: () => _openPanel(_Panel.screen),
+                              active: _panel == _Panel.screen,
+                            ),
+                            if (!Device.isAndroid)
+                              _RoundButton(
+                                icon: widget.videoState.isFullscreen()
+                                    ? Icons.fullscreen_exit_rounded
+                                    : Icons.fullscreen_rounded,
+                                tooltip: 'Tela cheia (F)',
+                                onPressed: _toggleFullscreen,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              // Painel lateral.
+              Positioned(
+                bottom: 118,
+                right: 20,
+                child: AnimatedSlide(
+                  offset: _panel == null ? const Offset(0, 0.06) : Offset.zero,
+                  duration: Motion.medium,
+                  curve: Motion.curve,
+                  child: AnimatedOpacity(
+                    opacity: _panel == null ? 0 : 1,
+                    duration: Motion.fast,
+                    child: IgnorePointer(
+                      ignoring: _panel == null,
+                      child: ExcludeFocus(
+                        excluding: _panel == null,
+                        child: FocusScope(
+                          node: _panelFocus,
+                          child: _SidePanel(
+                            panel: _panel ?? _Panel.audio,
+                            player: _p,
+                            prefs: hud.prefs,
+                            onPrefs: _setPrefs,
+                            onTab: (p) => setState(() => _panel = p),
+                            onClose: _closePanel,
+                            subDelayMs: _subDelayMs,
+                            onSubDelay: _setSubDelay,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // Cartão do próximo episódio.
+              if (_countdown != null && hud.next != null)
+                Positioned(
+                  right: 28,
+                  bottom: show ? 150 : 40,
+                  child: _NextCard(
+                    next: hud.next!,
+                    countdown: _countdown!,
+                    total: _countdownFrom,
+                    loading: hud.nextLoading,
+                    focusNode: _nextFocus,
+                    onPlay: _playNext,
+                    onCancel: _dismissNext,
+                  ),
+                ),
+              if (hud.nextError != null)
+                Positioned(
+                  right: 28,
+                  bottom: show ? 150 : 40,
+                  child: _Glass(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Text(hud.nextError!, style: const TextStyle(color: Colors.white)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "1:02:30" ou "4:05".
+String formatClock(Duration d) {
+  final h = d.inHours;
+  final m = d.inMinutes.remainder(60);
+  final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$s' : '$m:$s';
+}
+
+class _Fade extends StatelessWidget {
+  const _Fade({required this.visible, required this.child});
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      ignoring: !visible,
+      child: ExcludeFocus(
+        excluding: !visible,
+        child: AnimatedOpacity(
+          opacity: visible ? 1 : 0,
+          duration: Motion.medium,
+          curve: Motion.curve,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _TimeText extends StatelessWidget {
+  const _TimeText(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 13.5,
+        fontWeight: FontWeight.w600,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.title,
+    required this.subtitle,
+    required this.status,
+    required this.metrics,
+    required this.onBack,
+  });
+
+  final String title;
+  final String? subtitle;
+  final engine.StreamStatus? status;
+  final String? metrics;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 60),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xCC000000), Color(0x00000000)],
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // Na TV, voltar é o botão do controle.
+          ExcludeFocus(
+            excluding: Device.isTv,
+            child: _RoundButton(icon: Icons.arrow_back_rounded, tooltip: 'Voltar (Esc)', onPressed: onBack),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 13.5),
+                  ),
+              ],
+            ),
+          ),
+          if (status != null || (metrics ?? '').isNotEmpty) _StatsPill(status: status, metrics: metrics),
+        ],
+      ),
+    );
+  }
+}
+
+/// Números reais do motor enquanto toca.
+class _StatsPill extends StatelessWidget {
+  const _StatsPill({required this.status, required this.metrics});
+
+  final engine.StreamStatus? status;
+
+  /// "início 3,2 s · sem travadas".
+  final String? metrics;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = status;
+    final parts = <String>[];
+    if (s != null) {
+      final total = s.totalBytes.toInt();
+      final done = s.progressBytes.toInt();
+      final percent = total > 0 ? (100 * done / total).clamp(0, 100).toStringAsFixed(0) : '0';
+      parts.addAll(['${s.peersLive} pares', '${s.downSpeed.toStringAsFixed(1)} MiB/s', '$percent%']);
+    }
+    if (metrics != null && metrics!.isNotEmpty) parts.add(metrics!);
+    return _Glass(
+      radius: 20,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.hub_rounded, size: 16, color: accent),
+            const SizedBox(width: 8),
+            Text(
+              parts.join('  ·  '),
+              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Glass extends StatelessWidget {
+  const _Glass({required this.child, this.radius = 16});
+
+  final Widget child;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    return Frosted(
+      radius: radius,
+      sigma: 20,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xB3121319),
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Botão redondo: fundo aparece no hover; `filled` é o play grande.
+class _RoundButton extends StatefulWidget {
+  const _RoundButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.size = 44,
+    this.filled = false,
+    this.active = false,
+    this.busy = false,
+    this.focusNode,
+  });
+
+  final FocusNode? focusNode;
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final double size;
+  final bool filled;
+  final bool active;
+  final bool busy;
+
+  @override
+  State<_RoundButton> createState() => _RoundButtonState();
+}
+
+class _RoundButtonState extends State<_RoundButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = widget.filled
+        ? Colors.white
+        : widget.active
+        ? accent.withValues(alpha: 0.35)
+        : Colors.white.withValues(alpha: _hover ? 0.14 : 0);
+    final fg = widget.filled ? Colors.black : (widget.active ? Colors.white : Colors.white);
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: Pressable(
+        onHighlight: (v) => setState(() => _hover = v),
+        focusNode: widget.focusNode,
+        onTap: widget.busy ? null : widget.onPressed,
+        child: AnimatedScale(
+          scale: _hover ? 1.08 : 1,
+          duration: Motion.fast,
+          child: AnimatedContainer(
+            duration: Motion.fast,
+            width: widget.size,
+            height: widget.size,
+            foregroundDecoration: tvRing(_hover, widget.size / 2),
+            decoration: BoxDecoration(shape: BoxShape.circle, color: bg),
+            child: widget.busy
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : Icon(widget.icon, color: fg, size: widget.size * (widget.filled ? 0.58 : 0.55)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Ícone de volume; no hover abre uma barrinha ao lado.
+class _VolumeControl extends StatefulWidget {
+  const _VolumeControl({required this.volume, required this.onChanged, required this.onToggleMute});
+
+  final double volume;
+  final ValueChanged<double> onChanged;
+  final VoidCallback onToggleMute;
+
+  @override
+  State<_VolumeControl> createState() => _VolumeControlState();
+}
+
+class _VolumeControlState extends State<_VolumeControl> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = widget.volume;
+    final icon = v <= 0
+        ? Icons.volume_off_rounded
+        : v < 50
+        ? Icons.volume_down_rounded
+        : Icons.volume_up_rounded;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _open = true),
+      onExit: (_) => setState(() => _open = false),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _RoundButton(icon: icon, tooltip: 'Volume (M para mudo)', onPressed: widget.onToggleMute),
+          AnimatedContainer(
+            duration: Motion.medium,
+            curve: Motion.curve,
+            width: _open ? 120 : 0,
+            child: ClipRect(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 4,
+                  activeTrackColor: Colors.white,
+                  inactiveTrackColor: Colors.white24,
+                  thumbColor: Colors.white,
+                  overlayShape: SliderComponentShape.noOverlay,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                ),
+                // Sem foco: depois de mexer no volume, as teclas seguem no vídeo.
+                child: ExcludeFocus(
+                  child: Slider(value: v.clamp(0, 100), max: 100, onChanged: widget.onChanged),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Barra de tempo: trilho, parte já carregada, parte assistida e bolinha.
+/// Engrossa no hover e mostra o tempo do ponto sob o mouse.
+class _SeekBar extends StatefulWidget {
+  const _SeekBar({
+    required this.position,
+    required this.duration,
+    required this.buffer,
+    required this.onSeek,
+    this.selected = false,
+  });
+
+  /// TV: a barra está com o foco (◀ ▶ avançam e voltam).
+  final bool selected;
+
+  final Duration position;
+  final Duration duration;
+  final Duration buffer;
+  final ValueChanged<Duration> onSeek;
+
+  @override
+  State<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<_SeekBar> {
+  double? _hoverX;
+  double? _dragValue; // 0..1 enquanto arrasta
+
+  double _fraction(Duration d) {
+    final total = widget.duration.inMilliseconds;
+    return total <= 0 ? 0 : (d.inMilliseconds / total).clamp(0.0, 1.0);
+  }
+
+  Duration _at(double f) => widget.duration * f.clamp(0.0, 1.0);
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        final w = c.maxWidth;
+        final active = widget.selected || _hoverX != null || _dragValue != null;
+        final played = _dragValue ?? _fraction(widget.position);
+        final loaded = _fraction(widget.buffer);
+        final barH = active ? 7.0 : 4.0;
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onHover: (e) => setState(() => _hoverX = e.localPosition.dx),
+          onExit: (_) => setState(() => _hoverX = null),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (e) => widget.onSeek(_at(e.localPosition.dx / w)),
+            onHorizontalDragStart: (e) => setState(() => _dragValue = e.localPosition.dx / w),
+            onHorizontalDragUpdate: (e) => setState(() {
+              _dragValue = (e.localPosition.dx / w).clamp(0.0, 1.0);
+              _hoverX = e.localPosition.dx.clamp(0.0, w);
+            }),
+            onHorizontalDragEnd: (_) {
+              final v = _dragValue;
+              setState(() {
+                _dragValue = null;
+                if (Device.isAndroid) _hoverX = null; // dedo solto: some a prévia
+              });
+              if (v != null) widget.onSeek(_at(v));
+            },
+            child: SizedBox(
+              height: 28,
+              child: Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.centerLeft,
+                children: [
+                  AnimatedContainer(
+                    duration: Motion.fast,
+                    height: barH,
+                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4)),
+                  ),
+                  AnimatedContainer(
+                    duration: Motion.fast,
+                    height: barH,
+                    width: w * loaded,
+                    decoration: BoxDecoration(color: Colors.white38, borderRadius: BorderRadius.circular(4)),
+                  ),
+                  AnimatedContainer(
+                    duration: Motion.fast,
+                    height: barH,
+                    width: w * played,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [accent, Color(0xFFB59CFF)]),
+                      borderRadius: BorderRadius.circular(4),
+                      boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.5), blurRadius: 8)],
+                    ),
+                  ),
+                  Positioned(
+                    left: w * played - 8,
+                    child: AnimatedScale(
+                      scale: active ? 1 : 0,
+                      duration: Motion.fast,
+                      child: Container(
+                        width: 16,
+                        height: 16,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                          boxShadow: [BoxShadow(color: Colors.black45, blurRadius: 6)],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (_hoverX != null && widget.duration > Duration.zero)
+                    Positioned(
+                      left: (_hoverX! - 34).clamp(0.0, (w - 68).clamp(0.0, double.infinity)),
+                      bottom: 26,
+                      child: Container(
+                        width: 68,
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xE6121319),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          formatClock(_at(_hoverX! / w)),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Ícone grande que aparece e some no centro ao tocar/pausar/pular.
+class _Feedback extends StatefulWidget {
+  const _Feedback({super.key, required this.icon});
+
+  final IconData? icon;
+
+  @override
+  State<_Feedback> createState() => _FeedbackState();
+}
+
+class _FeedbackState extends State<_Feedback> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 600),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.icon != null) _c.forward();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = widget.icon;
+    if (icon == null) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final t = Curves.easeOut.transform(_c.value);
+          return Opacity(
+            opacity: (1 - t).clamp(0.0, 1.0),
+            child: Transform.scale(
+              scale: 0.8 + 0.5 * t,
+              child: Container(
+                width: 88,
+                height: 88,
+                decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0x80000000)),
+                child: Icon(icon, color: Colors.white, size: 48),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Painel de vidro à direita com abas: Áudio, Legendas, Estilo e Tela.
+class _SidePanel extends StatelessWidget {
+  const _SidePanel({
+    required this.panel,
+    required this.player,
+    required this.prefs,
+    required this.onPrefs,
+    required this.onTab,
+    required this.onClose,
+    required this.subDelayMs,
+    required this.onSubDelay,
+  });
+
+  final int subDelayMs;
+  final ValueChanged<int> onSubDelay;
+  final _Panel panel;
+  final Player player;
+  final VideoPrefs prefs;
+  final ValueChanged<VideoPrefs> onPrefs;
+  final ValueChanged<_Panel> onTab;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    const tabs = {
+      _Panel.audio: 'Áudio',
+      _Panel.subtitles: 'Legendas',
+      _Panel.style: 'Estilo',
+      _Panel.screen: 'Tela',
+    };
+    // Do tamanho do conteúdo, até ~60% da altura da tela (aí rola).
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: 330,
+        minWidth: 330,
+        maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+      ),
+      child: _Glass(
+        radius: 20,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 6, 6),
+              child: Row(
+                children: [
+                  for (final e in tabs.entries)
+                    Expanded(
+                      child: _Tab(label: e.value, selected: panel == e.key, onTap: () => onTab(e.key)),
+                    ),
+                  IconButton(
+                    tooltip: 'Fechar (Esc)',
+                    onPressed: onClose,
+                    icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Colors.white12),
+            Flexible(
+              child: AnimatedSize(
+                duration: Motion.fast,
+                curve: Motion.curve,
+                alignment: Alignment.bottomCenter,
+                child: KeyedSubtree(key: ValueKey(panel), child: _body(context)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body(BuildContext context) {
+    switch (panel) {
+      case _Panel.audio:
+        final current = player.state.track.audio;
+        final tracks = player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+        return _OptionList(
+          empty: 'Este arquivo tem só uma faixa de áudio.',
+          options: [
+            for (final t in tracks)
+              _Option(
+                label: trackLabel(t.language, t.title, t.id),
+                selected: t.id == current.id,
+                onTap: () => player.setAudioTrack(t),
+              ),
+          ],
+          showEmptyWhen: tracks.length <= 1,
+        );
+      case _Panel.subtitles:
+        final current = player.state.track.subtitle;
+        final tracks = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+        return _OptionList(
+          empty: 'Este arquivo não tem legendas embutidas.',
+          showEmptyWhen: tracks.isEmpty,
+          options: [
+            _Option(
+              label: 'Sem legenda',
+              selected: current.id == 'no',
+              onTap: () => player.setSubtitleTrack(SubtitleTrack.no()),
+            ),
+            if (tracks.isNotEmpty)
+              _Option(
+                label: 'Automática',
+                hint: 'Português, se o arquivo tiver',
+                selected: current.id == 'auto',
+                onTap: () => player.setSubtitleTrack(SubtitleTrack.auto()),
+              ),
+            for (final t in tracks)
+              _Option(
+                label: trackLabel(t.language, t.title, t.id),
+                selected: t.id == current.id,
+                onTap: () => player.setSubtitleTrack(t),
+              ),
+          ],
+          footer: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (tracks.isNotEmpty && current.id != 'no')
+                _DelayControl(ms: subDelayMs, onChanged: onSubDelay),
+              TextButton.icon(
+                onPressed: () => onTab(_Panel.style),
+                icon: const Icon(Icons.text_fields_rounded, size: 18),
+                label: const Text('Aparência da legenda'),
+              ),
+            ],
+          ),
+        );
+      case _Panel.style:
+        return _StyleEditor(prefs: prefs, onPrefs: onPrefs);
+      case _Panel.screen:
+        const labels = {
+          VideoAspect.original: ('Original', 'Imagem inteira, com faixas pretas'),
+          VideoAspect.fill: ('Preencher a tela', 'Sem faixas pretas, corta um pouco das bordas'),
+          VideoAspect.stretch: ('Esticar', 'Ocupa tudo, pode achatar a imagem'),
+        };
+        return _OptionList(
+          options: [
+            for (final a in VideoAspect.values)
+              _Option(
+                label: labels[a]!.$1,
+                hint: labels[a]!.$2,
+                selected: prefs.aspect == a,
+                onTap: () => onPrefs(prefs.copyWith(aspect: a)),
+              ),
+          ],
+        );
+    }
+  }
+}
+
+class _Tab extends StatelessWidget {
+  const _Tab({required this.label, required this.selected, required this.onTap});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: Motion.fast,
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: selected ? Colors.white.withValues(alpha: 0.12) : Colors.transparent,
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: selected ? Colors.white : Colors.white60,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            fontSize: 13,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Option {
+  const _Option({required this.label, required this.selected, required this.onTap, this.hint});
+
+  final String label;
+  final String? hint;
+  final bool selected;
+  final VoidCallback onTap;
+}
+
+class _OptionList extends StatelessWidget {
+  const _OptionList({required this.options, this.empty, this.showEmptyWhen = false, this.footer});
+
+  final List<_Option> options;
+  final String? empty;
+  final bool showEmptyWhen;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.all(8),
+      children: [
+        for (final o in options)
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: o.onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                color: o.selected ? accent.withValues(alpha: 0.2) : Colors.transparent,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          o.label,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: o.selected ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                        if (o.hint != null)
+                          Text(o.hint!, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                  AnimatedOpacity(
+                    opacity: o.selected ? 1 : 0,
+                    duration: Motion.fast,
+                    child: const Icon(Icons.check_rounded, color: accent, size: 20),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (showEmptyWhen && empty != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+            child: Text(empty!, style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+          ),
+        if (footer != null) Align(alignment: Alignment.centerLeft, child: footer!),
+      ],
+    );
+  }
+}
+
+/// Fundo, cor e tamanho da legenda, com efeito na hora.
+class _StyleEditor extends StatelessWidget {
+  const _StyleEditor({required this.prefs, required this.onPrefs});
+
+  final VideoPrefs prefs;
+  final ValueChanged<VideoPrefs> onPrefs;
+
+  @override
+  Widget build(BuildContext context) {
+    const label = TextStyle(
+      color: Colors.white70,
+      fontWeight: FontWeight.w700,
+      fontSize: 12.5,
+      letterSpacing: 0.4,
+    );
+    Widget chips<T>(List<(T, String, Color?)> items, T selected, ValueChanged<T> onTap) => Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final (value, text, dot) in items)
+          ChoiceChip(
+            selected: value == selected,
+            onSelected: (_) => onTap(value),
+            showCheckmark: false,
+            avatar: dot == null ? null : Icon(Icons.circle, size: 14, color: dot),
+            label: Text(text),
+            selectedColor: accent.withValues(alpha: 0.35),
+            backgroundColor: Colors.white.withValues(alpha: 0.06),
+            side: WidgetStateBorderSide.resolveWith(
+              (s) => Device.isTv && s.contains(WidgetState.focused)
+                  ? const BorderSide(color: Colors.white, width: 2)
+                  : BorderSide.none,
+            ),
+            shape: const StadiumBorder(),
+          ),
+      ],
+    );
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('FUNDO', style: label),
+        const SizedBox(height: 8),
+        chips<SubtitleBackground>(
+          const [
+            (SubtitleBackground.none, 'Sem fundo', null),
+            (SubtitleBackground.black, 'Fundo preto', null),
+          ],
+          prefs.background,
+          (v) => onPrefs(prefs.copyWith(background: v)),
+        ),
+        const SizedBox(height: 18),
+        const Text('COR', style: label),
+        const SizedBox(height: 8),
+        chips<SubtitleColor>(
+          const [
+            (SubtitleColor.white, 'Branca', Colors.white),
+            (SubtitleColor.yellow, 'Amarela', Color(0xFFFFE14D)),
+          ],
+          prefs.color,
+          (v) => onPrefs(prefs.copyWith(color: v)),
+        ),
+        const SizedBox(height: 18),
+        const Text('TAMANHO', style: label),
+        const SizedBox(height: 8),
+        chips<double>(
+          [
+            for (var i = 0; i < VideoPrefs.fontSizes.length; i++)
+              (VideoPrefs.fontSizes[i], VideoPrefs.fontSizeLabels[i], null),
+          ],
+          prefs.fontSize,
+          (v) => onPrefs(prefs.copyWith(fontSize: v)),
+        ),
+        const SizedBox(height: 20),
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 8),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF3A4A5A), Color(0xFF8A7A5A)]),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            'Assim fica a legenda.',
+            textAlign: TextAlign.center,
+            style: prefs.subtitles.style.copyWith(fontSize: prefs.fontSize * 0.55),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => onPrefs(VideoPrefs(aspect: prefs.aspect, preferPtAudio: prefs.preferPtAudio)),
+            child: const Text('Restaurar padrão'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Cartão "Próximo episódio" com contagem regressiva.
+class _NextCard extends StatelessWidget {
+  const _NextCard({
+    required this.next,
+    required this.countdown,
+    required this.total,
+    required this.loading,
+    required this.focusNode,
+    required this.onPlay,
+    required this.onCancel,
+  });
+
+  final NextEpisode next;
+  final int countdown;
+  final int total;
+  final bool loading;
+  final FocusNode focusNode;
+  final VoidCallback onPlay;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 380,
+      child: _Glass(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: 128,
+                  height: 72,
+                  child: NetImage(
+                    url: next.episode.thumbnail ?? next.target.background,
+                    icon: Icons.tv_rounded,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'PRÓXIMO EPISÓDIO EM ${countdown}S',
+                      style: const TextStyle(
+                        color: Colors.white60,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${next.code} · ${next.title}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        FilledButton.icon(
+                          focusNode: focusNode,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: Colors.black,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: loading ? null : onPlay,
+                          icon: SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(
+                              value: loading ? null : 1 - countdown / total,
+                              strokeWidth: 2.5,
+                              color: Colors.black,
+                              backgroundColor: Colors.black12,
+                            ),
+                          ),
+                          label: const Text('Assistir agora'),
+                        ),
+                        const SizedBox(width: 6),
+                        TextButton(
+                          onPressed: onCancel,
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.white70,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: const Text('Cancelar'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Atraso da legenda: −/+ 100 ms (Z/X no teclado), valor no meio e zerar.
+class _DelayControl extends StatelessWidget {
+  const _DelayControl({required this.ms, required this.onChanged});
+
+  final int ms;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = ms == 0 ? '0 ms' : '${ms > 0 ? '+' : '−'}${ms.abs()} ms';
+    Widget step(IconData icon, String tip, int delta) => IconButton(
+      tooltip: tip,
+      visualDensity: VisualDensity.compact,
+      style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.08)),
+      onPressed: () => onChanged(ms + delta),
+      icon: Icon(icon, size: 18, color: Colors.white),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'ATRASO DA LEGENDA',
+            style: TextStyle(
+              color: Colors.white60,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              step(Icons.remove_rounded, 'Adiantar 100 ms (Z)', -100),
+              Expanded(
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: ms == 0 ? Colors.white : accent,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              step(Icons.add_rounded, 'Atrasar 100 ms (X)', 100),
+              const SizedBox(width: 4),
+              TextButton(onPressed: ms == 0 ? null : () => onChanged(0), child: const Text('Zerar')),
+            ],
+          ),
+          const Text(
+            'Legenda antes da fala: use +. Depois da fala: use −.',
+            style: TextStyle(color: Colors.white38, fontSize: 11.5),
+          ),
+        ],
+      ),
+    );
+  }
+}

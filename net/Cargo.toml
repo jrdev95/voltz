@@ -1,0 +1,17 @@
+[package]
+name = "trackerboost-net"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Base comum dos clientes HTTPS do Voltz"
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+
+# No Android, o verificador de certificados do sistema precisa de preparo via
+# JNI (e quebra na 1ª conexão sem ele). Usamos as raízes da Mozilla.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"
+
+[dev-dependencies]
+webpki-root-certs = "1"

@@ -1,0 +1,36 @@
+[package]
+name = "trackerboost-engine"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Motor de torrent do Voltz (librqbit) com servidor de streaming local"
+
+[[bin]]
+name = "tb"
+path = "src/bin/tb.rs"
+
+[dependencies]
+trackerboost-core = { path = "../core" }
+trackerboost-updater = { path = "../updater" }
+# Motor BitTorrent: DHT, UPnP, uTP, streaming com prioridade de peças.
+# rustls no lugar do TLS padrão, para usar o mesmo reqwest/rustls do resto do projeto.
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+# Servidor HTTP do streaming local (o que a especificação recomenda).
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "signal", "fs"] }
+# Converte o arquivo do torrent (AsyncRead) num corpo HTTP em streaming.
+tokio-util = { version = "0.7", features = ["io"] }
+# Token aleatório na URL do streaming.
+getrandom = "0.4"
+# librqbit devolve anyhow::Error; usamos o mesmo tipo na fronteira.
+anyhow = "1"
+url = "2.5"
+# Avisos do motor (ex.: uTP indisponível).
+tracing = "0.1"
+# Só o comando `bench`, para ler o stream como um player leria.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json"] }
+# Só o `tb versus` (conversa com o servidor do Stremio).
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

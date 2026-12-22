@@ -1,0 +1,29 @@
+# Resultado de compilação
+target/
+/dist/
+/app/build/
+.dart_tool/
+.flutter-plugins-dependencies
+ephemeral/
+.gradle/
+.cxx/
+
+# Só deste computador
+local.properties
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# NUNCA publicar: chave de assinatura do Android e senhas
+key.properties
+*.jks
+*.keystore
+.env
+.env.*
+
+# Temporários
+*.log
+_to_delete/
+_voltz-*

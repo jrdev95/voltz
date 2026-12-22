@@ -1,0 +1,1476 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../src/rust/api/catalog.dart' as api;
+import '../src/rust/api/sources.dart' as sources;
+import '../player/language_pref.dart';
+import '../player/video_prefs.dart';
+import '../player/watch_history.dart';
+import '../util/time.dart';
+import '../widgets/common.dart';
+import '../widgets/pressable.dart';
+import '../widgets/side_nav.dart' show accent;
+import '../util/app_error.dart';
+import '../util/tv.dart';
+import 'player_page.dart';
+
+/// Página do título: fundo em tela cheia, logo, informações e botões à
+/// esquerda; à direita, um painel com episódios (séries) ou streams.
+class DetailPage extends StatefulWidget {
+  const DetailPage({
+    super.key,
+    required this.kind,
+    required this.id,
+    required this.name,
+    this.poster,
+    this.preview,
+    this.heroTag,
+    this.initialVideoId,
+  });
+
+  final String kind;
+  final String id;
+  final String name;
+
+  /// Capa já conhecida (da fileira).
+  final String? poster;
+
+  /// O item da fileira: fundo, sinopse, ano e nota aparecem na hora, enquanto
+  /// a página completa (gêneros, elenco, episódios) carrega.
+  final api.MetaItem? preview;
+
+  /// Mantido por compatibilidade com quem abre a página; o layout novo usa o
+  /// logo no lugar da capa, então não há animação de capa.
+  final String? heroTag;
+
+  /// Episódio para abrir direto no painel (vindo do "Continuar assistindo").
+  final String? initialVideoId;
+
+  @override
+  State<DetailPage> createState() => _DetailPageState();
+}
+
+class _DetailPageState extends State<DetailPage> {
+  api.MetaDetail? _meta;
+  String? _metaError;
+
+  int? _season; // temporada selecionada (séries)
+  api.Episode? _episode; // episódio aberto no painel (séries)
+  String _episodeQuery = '';
+
+  List<api.StreamGroup>? _streams;
+  String? _streamsError;
+  bool _loadingStreams = false;
+  int _streamsRequest = 0; // descarta respostas de pedidos antigos
+  String? _streamsFor; // id do vídeo cujos streams já foram pedidos
+  String? _addonFilter; // null = todos os addons
+
+  // Seleção inteligente: nota de cada torrent (por infoHash como veio do addon).
+  Map<String, sources.SourceRank>? _ranks;
+  bool _ranking = false;
+  bool _sortBest = true; // "Melhores primeiro" x "Ordem do addon"
+  bool _preferPt = VideoPrefs.load().preferPtAudio; // dublado / PT-BR no topo
+
+  void _setPreferPt(bool v) {
+    setState(() => _preferPt = v);
+    VideoPrefs.load().copyWith(preferPtAudio: v).save();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMeta();
+    // Filme com id do IMDb: os streams não dependem da página completa.
+    if (widget.kind == 'movie' && widget.id.startsWith('tt')) _loadStreams(widget.id);
+  }
+
+  bool get _isSeries => (_meta?.videos.isNotEmpty ?? false);
+
+  Future<void> _loadMeta() async {
+    try {
+      final meta = await api.meta(kind: widget.kind, id: widget.id);
+      if (!mounted) return;
+      setState(() {
+        _meta = meta;
+        if (meta.videos.isNotEmpty) {
+          // Começa na primeira temporada "normal" (a 0 costuma ser especiais).
+          final seasons = _seasonsOf(meta);
+          _season = seasons.firstWhere((s) => s > 0, orElse: () => seasons.first);
+        }
+      });
+      final start = meta.videos.where((v) => v.id == widget.initialVideoId).toList();
+      if (start.isNotEmpty) {
+        setState(() => _season = start.first.season ?? 0);
+        _openEpisode(start.first);
+      }
+      if (meta.videos.isEmpty && _streamsFor != meta.id) _loadStreams(meta.id);
+    } catch (e) {
+      if (mounted) setState(() => _metaError = e.toString());
+    }
+  }
+
+  Future<void> _loadStreams(String videoId) async {
+    final request = ++_streamsRequest;
+    _streamsFor = videoId;
+    setState(() {
+      _loadingStreams = true;
+      _streams = null;
+      _streamsError = null;
+      _addonFilter = null;
+      _ranks = null;
+      _ranking = false;
+    });
+    try {
+      final groups = await api.streams(kind: widget.kind, id: videoId);
+      if (!mounted || request != _streamsRequest) return;
+      setState(() => _streams = groups);
+      _rankStreams(groups, request);
+    } catch (e) {
+      if (!mounted || request != _streamsRequest) return;
+      setState(() => _streamsError = e.toString());
+    } finally {
+      if (mounted && request == _streamsRequest) setState(() => _loadingStreams = false);
+    }
+  }
+
+  /// Verifica os torrents nos trackers e no histórico (até ~3 s); a lista já
+  /// aparece antes, e a ordem muda quando as notas chegam.
+  Future<void> _rankStreams(List<api.StreamGroup> groups, int request) async {
+    final torrents = <api.StreamItem>[];
+    final seen = <String>{};
+    for (final s in groups.expand((g) => g.streams)) {
+      final h = s.infoHash;
+      if (s.isTorrent && h != null && seen.add(h)) torrents.add(s);
+    }
+    if (torrents.isEmpty) return;
+    setState(() => _ranking = true);
+    try {
+      final result = await sources.rankSources(
+        items: [
+          for (final s in torrents)
+            sources.SourceInput(
+              infoHash: s.infoHash!,
+              sources: s.sources,
+              text: '${s.name ?? ''}\n${s.description ?? ''}',
+            ),
+        ],
+      );
+      if (!mounted || request != _streamsRequest) return;
+      setState(() => _ranks = {for (var i = 0; i < torrents.length; i++) torrents[i].infoHash!: result[i]});
+    } catch (_) {
+      // Sem nota, fica a ordem do addon.
+    } finally {
+      if (mounted && request == _streamsRequest) setState(() => _ranking = false);
+    }
+  }
+
+  sources.SourceRank? _rankOf(api.StreamItem s) => s.infoHash == null ? null : _ranks?[s.infoHash];
+
+  /// Todos os streams (do filtro atual), do melhor para o pior. Links diretos
+  /// (sem torrent) ficam no topo: não dependem de pares.
+  List<(api.StreamGroup, api.StreamItem)> _bestOrder(List<api.StreamGroup> groups) {
+    final all = <(api.StreamGroup, api.StreamItem, int)>[];
+    var i = 0;
+    for (final g in groups) {
+      for (final s in g.streams) {
+        all.add((g, s, i++));
+      }
+    }
+    double key(api.StreamItem s) {
+      if (!s.isTorrent) return double.infinity;
+      return _rankOf(s)?.score ?? double.negativeInfinity;
+    }
+
+    // Com "PT-BR primeiro": dublados / áudio em português na frente, depois
+    // os que talvez tenham (bandeira, pode ser só legenda), depois o resto —
+    // cada grupo pela nota. Fonte sem seeders não sobe por ser dublada.
+    int tier(api.StreamItem s) {
+      if (!_preferPt || _rankOf(s)?.verdict == 'sem seeders') return 0;
+      return switch (ptAudioOfStream(s)) {
+        PtAudio.yes => 2,
+        PtAudio.maybe => 1,
+        PtAudio.no => 0,
+      };
+    }
+
+    all.sort((a, b) {
+      final t = tier(b.$2).compareTo(tier(a.$2));
+      if (t != 0) return t;
+      final c = key(b.$2).compareTo(key(a.$2));
+      return c != 0 ? c : a.$3.compareTo(b.$3); // empate: ordem do addon
+    });
+    return [for (final e in all) (e.$1, e.$2)];
+  }
+
+  void _openEpisode(api.Episode ep) {
+    setState(() => _episode = ep);
+    _loadStreams(ep.id);
+  }
+
+  void _closeEpisode() {
+    _streamsRequest++; // ignora a resposta pendente
+    setState(() {
+      _episode = null;
+      _streams = null;
+      _streamsError = null;
+      _loadingStreams = false;
+      _streamsFor = null;
+    });
+  }
+
+  static List<int> _seasonsOf(api.MetaDetail meta) {
+    final set = <int>{for (final v in meta.videos) v.season ?? 0};
+    return set.toList()..sort();
+  }
+
+  /// Abre o player. Em séries, o título leva temporada e episódio.
+  void _play(api.StreamItem stream) {
+    final name = _meta?.name ?? widget.name;
+    final ep = _episode;
+    final title = _isSeries && ep != null ? '$name · T${ep.season ?? 0}E${ep.episode ?? 0}' : name;
+    final background = _meta?.background ?? widget.preview?.background;
+    final target = WatchTarget(
+      kind: widget.kind,
+      metaId: _meta?.id ?? widget.id,
+      videoId: _isSeries && ep != null ? ep.id : (_meta?.id ?? widget.id),
+      name: name,
+      poster: _meta?.poster ?? widget.poster,
+      background: background,
+      logo: _meta?.logo,
+      season: _isSeries ? ep?.season : null,
+      episode: _isSeries ? ep?.episode : null,
+      episodeTitle: _isSeries ? ep?.title : null,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            PlayerPage(title: title, stream: stream, backdrop: background, logo: _meta?.logo, target: target),
+      ),
+    );
+  }
+
+  /// Botão principal: filme toca o primeiro stream (os addons ordenam do melhor
+  /// para o pior); série abre o primeiro episódio da temporada no painel.
+  VoidCallback? get _primaryAction {
+    if (_isSeries) {
+      final eps = _meta!.videos.where((v) => (v.season ?? 0) == _season).toList();
+      return eps.isEmpty ? null : () => _openEpisode(eps.first);
+    }
+    final groups = _streams ?? const <api.StreamGroup>[];
+    // Mesma ordem do modo "Melhores": dublado primeiro (se ligado), depois a nota.
+    final all = [for (final e in _bestOrder(groups)) e.$2];
+    if (all.isEmpty) return null;
+    final first = all.first;
+    return () => _play(first);
+  }
+
+  String get _primaryLabel {
+    if (_isSeries) {
+      final eps = _meta!.videos.where((v) => (v.season ?? 0) == _season).toList();
+      return eps.isEmpty ? 'Assistir' : 'Assistir T${eps.first.season ?? 0}E${eps.first.episode ?? 0}';
+    }
+    return 'Assistir';
+  }
+
+  Future<void> _openTrailer(String ytId) async {
+    var ok = false;
+    try {
+      ok = await launchUrl(
+        Uri.parse('https://www.youtube.com/watch?v=$ytId'),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      // TV sem YouTube nem navegador.
+    }
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Não foi possível abrir o trailer.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final meta = _meta;
+    final background = meta?.background ?? widget.preview?.background;
+    return Scaffold(
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          // TVs têm ~960 de largura: também usam as duas colunas.
+          final wide = constraints.maxWidth >= 900;
+          final compact = constraints.maxWidth < 640;
+          final safe = MediaQuery.paddingOf(context);
+          final info = _InfoColumn(
+            name: meta?.name ?? widget.name,
+            logo: meta?.logo,
+            preview: widget.preview,
+            meta: meta,
+            error: _metaError,
+            primaryLabel: _primaryLabel,
+            onPrimary: meta == null && !_loadingStreams ? null : _primaryAction,
+            primaryBusy: !_isSeries && _loadingStreams,
+            onTrailer: meta?.trailerYtId == null ? null : () => _openTrailer(meta!.trailerYtId!),
+            episode: _episode,
+          );
+          final panel = _SidePanel(
+            child: _isSeries && _episode == null ? _episodesPanel(meta!) : _streamsPanel(),
+          );
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              _Backdrop(url: background),
+              if (wide)
+                Row(
+                  children: [
+                    Expanded(child: info),
+                    SizedBox(
+                      width: constraints.maxWidth >= 1100 ? 420 : 370,
+                      child: Padding(padding: const EdgeInsets.fromLTRB(0, 72, 20, 20), child: panel),
+                    ),
+                  ],
+                )
+              else
+                ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    info,
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(compact ? 12 : 20, 0, compact ? 12 : 20, 24 + safe.bottom),
+                      child: SizedBox(
+                        height: (constraints.maxHeight * 0.85).clamp(320.0, 760.0),
+                        child: panel,
+                      ),
+                    ),
+                  ],
+                ),
+              Positioned(
+                top: 14 + safe.top,
+                left: 14 + safe.left,
+                child: IconButton.filledTonal(
+                  tooltip: 'Voltar',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ---------- Painel: episódios ----------
+
+  Widget _episodesPanel(api.MetaDetail meta) {
+    final theme = Theme.of(context);
+    final seasons = _seasonsOf(meta);
+    final index = seasons.indexOf(_season ?? seasons.first);
+    final q = _episodeQuery.trim().toLowerCase();
+    final episodes = meta.videos
+        .where((v) => (v.season ?? 0) == _season)
+        .where((v) => q.isEmpty || (v.title ?? '').toLowerCase().contains(q) || '${v.episode}' == q)
+        .toList();
+    String seasonName(int s) => s == 0 ? 'Especiais' : 'Temporada $s';
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+          child: Row(
+            children: [
+              IconButton.filledTonal(
+                tooltip: 'Temporada anterior',
+                onPressed: index > 0 ? () => setState(() => _season = seasons[index - 1]) : null,
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: PopupMenuButton<int>(
+                  tooltip: 'Escolher temporada',
+                  onSelected: (s) => setState(() => _season = s),
+                  itemBuilder: (_) => [
+                    for (final s in seasons) PopupMenuItem(value: s, child: Text(seasonName(s))),
+                  ],
+                  child: Container(
+                    height: 44,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            seasonName(_season ?? seasons.first),
+                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down_rounded),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
+                tooltip: 'Próxima temporada',
+                onPressed: index >= 0 && index < seasons.length - 1
+                    ? () => setState(() => _season = seasons[index + 1])
+                    : null,
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: TextField(
+            onChanged: (v) => setState(() => _episodeQuery = v),
+            decoration: InputDecoration(
+              hintText: 'Pesquisar episódios',
+              suffixIcon: const Icon(Icons.search_rounded, size: 20),
+              isDense: true,
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.06),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(22),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: Motion.medium,
+            child: ListView.builder(
+              key: ValueKey('$_season/$q'),
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              itemCount: episodes.length,
+              itemBuilder: (context, i) =>
+                  _EpisodeRow(episode: episodes[i], onTap: () => _openEpisode(episodes[i])),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---------- Painel: streams ----------
+
+  Widget _streamsPanel() {
+    final theme = Theme.of(context);
+    final ep = _episode;
+    Widget body;
+    if (_metaError != null && _streamsFor == null) {
+      body = Padding(
+        padding: const EdgeInsets.all(12),
+        child: FailureCard(error: _metaError!),
+      );
+    } else if (_loadingStreams || (_streams == null && _streamsError == null)) {
+      body = ListView(
+        padding: const EdgeInsets.all(12),
+        children: const [
+          Skeleton(height: 74),
+          SizedBox(height: 8),
+          Skeleton(height: 74),
+          SizedBox(height: 8),
+          Skeleton(height: 74),
+        ],
+      );
+    } else if (_streamsError != null) {
+      body = Padding(
+        padding: const EdgeInsets.all(12),
+        child: FailureCard(error: _streamsError!),
+      );
+    } else if (_streams!.isEmpty) {
+      body = const EmptyState(
+        icon: Icons.extension_off_rounded,
+        message: 'Nenhum addon de streams instalado para este conteúdo.\nInstale um na aba Addons.',
+      );
+    } else {
+      final groups = _streams!.where((g) => _addonFilter == null || g.addonId == _addonFilter).toList();
+      final flat = _sortBest && (_ranks != null || _preferPt);
+      body = flat
+          ? ListView(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+              children: [
+                for (final (g, s) in _bestOrder(groups))
+                  _StreamRow(
+                    stream: s,
+                    addonName: g.addonName,
+                    rank: _rankOf(s),
+                    ranking: _ranking,
+                    onPlay: () => _play(s),
+                  ),
+              ],
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              children: [
+                for (final g in groups) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 16, 8, 6),
+                    child: Text(
+                      g.addonName.toUpperCase(),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ),
+                  if (g.error != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                      child: Text(
+                        AppError.from(g.error!).line,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    )
+                  else if (g.streams.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(8, 0, 8, 8),
+                      child: Text('Nenhum stream encontrado.'),
+                    )
+                  else
+                    for (final s in g.streams)
+                      _StreamRow(stream: s, rank: _rankOf(s), ranking: _ranking, onPlay: () => _play(s)),
+                ],
+              ],
+            );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 10, 12, 6),
+          child: Row(
+            children: [
+              if (ep != null)
+                IconButton(
+                  tooltip: 'Voltar aos episódios',
+                  onPressed: _closeEpisode,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                )
+              else
+                const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  ep == null
+                      ? 'Streams'
+                      : 'T${ep.season ?? 0}E${ep.episode ?? 0} · ${ep.title ?? 'Episódio ${ep.episode ?? ''}'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if ((_streams?.isNotEmpty ?? false))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            child: LayoutBuilder(
+              builder: (context, c) {
+                final toggles = [
+                  _PtToggle(on: _preferPt, onChanged: _setPreferPt),
+                  const SizedBox(width: 8),
+                  _SortToggle(
+                    best: _sortBest,
+                    busy: _ranking,
+                    onChanged: (v) => setState(() => _sortBest = v),
+                  ),
+                ];
+                // Filtro por addon (só quando há mais de um com resultado).
+                final filter = _streams!.length > 1 ? _addonFilterButton(theme) : null;
+                // Painel estreito (celular, TV): o filtro ganha uma linha só dele.
+                if (c.maxWidth < 380 && filter != null) {
+                  return Column(
+                    children: [
+                      filter,
+                      const SizedBox(height: 8),
+                      Row(mainAxisAlignment: MainAxisAlignment.end, children: toggles),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    if (filter != null) Expanded(child: filter) else const Spacer(),
+                    const SizedBox(width: 8),
+                    ...toggles,
+                  ],
+                );
+              },
+            ),
+          ),
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: Motion.medium,
+            child: KeyedSubtree(
+              key: ValueKey(
+                '${ep?.id}/$_loadingStreams/${_streams?.length}/$_streamsError/$_addonFilter/$_sortBest/${_ranks != null}/$_preferPt',
+              ),
+              child: body,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _addonFilterButton(ThemeData theme) {
+    // '' = todos: o menu trata `null` como "cancelou" e não avisaria a escolha.
+    return PopupMenuButton<String>(
+      tooltip: 'Filtrar por addon',
+      onSelected: (v) => setState(() => _addonFilter = v.isEmpty ? null : v),
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: '', child: Text('Todos')),
+        for (final g in _streams!)
+          PopupMenuItem(value: g.addonId, child: Text('${g.addonName} (${g.streams.length})')),
+      ],
+      child: Container(
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _addonFilter == null
+                    ? 'Todos'
+                    : _streams!.firstWhere((g) => g.addonId == _addonFilter).addonName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            const Icon(Icons.arrow_drop_down_rounded),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Liga/desliga "dublado / PT-BR primeiro".
+class _PtToggle extends StatelessWidget {
+  const _PtToggle({required this.on, required this.onChanged});
+
+  final bool on;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: on
+          ? 'Dublados e com áudio em português no topo. Toque para desligar.'
+          : 'Toque para pôr os dublados e com áudio em português no topo.',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: () => onChanged(!on),
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            color: on
+                ? const Color(0xFF1F9D55).withValues(alpha: 0.28)
+                : Colors.white.withValues(alpha: 0.08),
+            border: Border.all(
+              color: on ? const Color(0xFF3DDC84).withValues(alpha: 0.5) : Colors.transparent,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(on ? Icons.record_voice_over_rounded : Icons.voice_over_off_rounded, size: 18),
+              const SizedBox(width: 6),
+              const Text('PT-BR', style: TextStyle(fontWeight: FontWeight.w800)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Selo de áudio em português no stream.
+class _PtBadge extends StatelessWidget {
+  const _PtBadge({required this.level});
+
+  final PtAudio level;
+
+  @override
+  Widget build(BuildContext context) {
+    final yes = level == PtAudio.yes;
+    const green = Color(0xFF3DDC84);
+    return Tooltip(
+      message: yes
+          ? 'O lançamento indica áudio em português (dublado, nacional, PT-BR ou áudio duplo com português).'
+          : 'Português aparece na lista de idiomas, mas pode ser só legenda.',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          color: yes ? green.withValues(alpha: 0.18) : Colors.white.withValues(alpha: 0.08),
+          border: Border.all(color: yes ? green.withValues(alpha: 0.5) : Colors.white24),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              yes ? Icons.record_voice_over_rounded : Icons.subtitles_outlined,
+              size: 13,
+              color: yes ? green : Colors.white60,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              yes ? 'ÁUDIO PT-BR' : 'PT TALVEZ SÓ LEGENDA',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+                color: yes ? green : Colors.white60,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Melhores primeiro" (pela verificação) ou a ordem que o addon mandou.
+class _SortToggle extends StatelessWidget {
+  const _SortToggle({required this.best, required this.busy, required this.onChanged});
+
+  final bool best;
+  final bool busy;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: best
+          ? 'Ordenado pela disponibilidade real (trackers + histórico). Toque para a ordem do addon.'
+          : 'Ordem do addon. Toque para ordenar pelos melhores.',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: () => onChanged(!best),
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            color: best ? accent.withValues(alpha: 0.22) : Colors.white.withValues(alpha: 0.08),
+            border: Border.all(color: best ? accent.withValues(alpha: 0.5) : Colors.transparent),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (busy)
+                const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                Icon(best ? Icons.auto_awesome_rounded : Icons.format_list_numbered_rounded, size: 18),
+              const SizedBox(width: 8),
+              Text(
+                busy ? 'Verificando…' : (best ? 'Melhores' : 'Do addon'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fundo em tela cheia: imagem à direita, escurecendo para a esquerda e para baixo.
+class _Backdrop extends StatelessWidget {
+  const _Backdrop({required this.url});
+
+  final String? url;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = Theme.of(context).scaffoldBackgroundColor;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedOpacity(
+          opacity: url == null ? 0 : 1,
+          duration: Motion.slow,
+          child: NetImage(url: url, alignment: Alignment.topCenter, icon: Icons.image),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [bg, bg.withValues(alpha: 0.85), bg.withValues(alpha: 0.15), bg.withValues(alpha: 0.5)],
+              stops: const [0, 0.32, 0.62, 1],
+            ),
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [bg.withValues(alpha: 0.35), Colors.transparent, bg],
+              stops: const [0, 0.45, 1],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Coluna da esquerda: logo, ano/duração/nota, sinopse, gêneros, elenco e botões.
+class _InfoColumn extends StatelessWidget {
+  const _InfoColumn({
+    required this.name,
+    required this.logo,
+    required this.preview,
+    required this.meta,
+    required this.error,
+    required this.primaryLabel,
+    required this.onPrimary,
+    required this.primaryBusy,
+    required this.onTrailer,
+    required this.episode,
+  });
+
+  final String name;
+  final String? logo;
+  final api.MetaItem? preview;
+  final api.MetaDetail? meta;
+  final String? error;
+  final String primaryLabel;
+  final VoidCallback? onPrimary;
+  final bool primaryBusy;
+  final VoidCallback? onTrailer;
+
+  /// Episódio aberto: a coluna mostra o episódio no lugar da série.
+  final api.Episode? episode;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final m = meta;
+    final ep = episode;
+    final p = preview;
+    final releaseInfo = m?.releaseInfo ?? p?.releaseInfo;
+    final rating = m?.imdbRating ?? p?.imdbRating;
+    final description = m?.description ?? p?.description;
+    final titleText = Text(
+      name,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.displayMedium?.copyWith(fontWeight: FontWeight.w900, height: 1.05),
+    );
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        // Altura livre: a página toda rola (celular). Senão, logo em cima e
+        // informações embaixo; se não couber (TV, janela baixa), rola.
+        final bounded = c.maxHeight.isFinite;
+        final compact = c.maxWidth < 640;
+        final short = bounded && c.maxHeight < 660;
+        final column = Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Logo do título (ou o nome, se não houver logo).
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: compact ? 280 : 460,
+                maxHeight: short || compact ? 96 : 150,
+              ),
+              child: logo == null
+                  ? titleText
+                  : Image.network(
+                      logo!,
+                      fit: BoxFit.contain,
+                      alignment: Alignment.centerLeft,
+                      errorBuilder: (_, _, _) => titleText,
+                    ),
+            ),
+            SizedBox(height: bounded ? 20 : (compact ? 150 : 200)),
+            AnimatedSwitcher(
+              duration: Motion.medium,
+              switchInCurve: Motion.curve,
+              child: ep != null
+                  ? _EpisodeInfo(key: ValueKey(ep.id), episode: ep, runtime: m?.runtime, onTrailer: onTrailer)
+                  : _seriesInfo(theme, m, releaseInfo, rating, description),
+            ),
+          ],
+        );
+        final padding = compact
+            ? EdgeInsets.fromLTRB(20, 84 + MediaQuery.paddingOf(context).top, 20, 24)
+            : short
+            ? const EdgeInsets.fromLTRB(44, 68, 28, 24)
+            : const EdgeInsets.fromLTRB(56, 80, 32, 40);
+        if (!bounded) return Padding(padding: padding, child: column);
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: c.maxHeight),
+            child: Padding(padding: padding, child: column),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _seriesInfo(
+    ThemeData theme,
+    api.MetaDetail? m,
+    String? releaseInfo,
+    String? rating,
+    String? description,
+  ) {
+    return ConstrainedBox(
+      key: const ValueKey('series'),
+      constraints: const BoxConstraints(maxWidth: 620),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 28,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (releaseInfo != null && releaseInfo.isNotEmpty)
+                Text(releaseInfo, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              if (m?.runtime != null)
+                Text(m!.runtime!, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              if (rating != null && rating != 'N/A')
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(rating, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5C518),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        'IMDb',
+                        style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          if (description != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              description,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                height: 1.5,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
+            ),
+          ],
+          if (error != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Falha ao carregar: ${AppError.from(error!).line}',
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ],
+          AnimatedSize(
+            duration: Motion.medium,
+            curve: Motion.curve,
+            alignment: Alignment.topLeft,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (m != null && m.genres.isNotEmpty) _ChipLine(label: 'GÊNEROS', values: m.genres),
+                if (m != null && m.cast.isNotEmpty)
+                  _ChipLine(label: 'ELENCO', values: m.cast.take(4).toList()),
+              ],
+            ),
+          ),
+          const SizedBox(height: 28),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              _PrimaryButton(label: primaryLabel, busy: primaryBusy, onPressed: onPrimary),
+              if (onTrailer != null)
+                _PillButton(icon: Icons.movie_creation_outlined, label: 'Trailer', onPressed: onTrailer!),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Coluna da esquerda com um episódio aberto: miniatura, título, data,
+/// duração e sinopse do episódio.
+class _EpisodeInfo extends StatelessWidget {
+  const _EpisodeInfo({super.key, required this.episode, required this.runtime, required this.onTrailer});
+
+  final api.Episode episode;
+  final String? runtime;
+  final VoidCallback? onTrailer;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ep = episode;
+    final bold = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 620),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 300,
+            height: 168,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: NetImage(url: ep.thumbnail, icon: Icons.tv_rounded),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            ep.title ?? 'Episódio ${ep.episode ?? ''}',
+            style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 28,
+            runSpacing: 8,
+            children: [
+              Text('T${ep.season ?? 0} E${ep.episode ?? 0}', style: bold),
+              if (ep.released != null) Text(formatDatePt(ep.released!), style: bold),
+              if (runtime != null) Text(runtime!, style: bold),
+            ],
+          ),
+          if (ep.overview != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              ep.overview!,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                height: 1.5,
+                color: Colors.white.withValues(alpha: 0.85),
+              ),
+            ),
+          ],
+          if (onTrailer != null) ...[
+            const SizedBox(height: 28),
+            _PillButton(icon: Icons.movie_creation_outlined, label: 'Trailer', onPressed: onTrailer!),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ChipLine extends StatelessWidget {
+  const _ChipLine({required this.label, required this.values});
+
+  final String label;
+  final List<String> values;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 84,
+            child: Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final v in values)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(v, style: theme.textTheme.labelLarge),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PrimaryButton extends StatelessWidget {
+  const _PrimaryButton({required this.label, required this.busy, required this.onPressed});
+
+  final String label;
+  final bool busy;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: accent,
+        foregroundColor: Colors.white,
+        minimumSize: const Size(0, 54),
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+      ),
+      onPressed: onPressed,
+      icon: busy
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            )
+          : const Icon(Icons.play_arrow_rounded, size: 26),
+      label: Text(label),
+    );
+  }
+}
+
+class _PillButton extends StatelessWidget {
+  const _PillButton({required this.icon, required this.label, required this.onPressed});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton.tonalIcon(
+      style: FilledButton.styleFrom(
+        backgroundColor: Colors.white.withValues(alpha: 0.1),
+        foregroundColor: Colors.white,
+        minimumSize: const Size(0, 54),
+        padding: const EdgeInsets.symmetric(horizontal: 22),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(27)),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+      onPressed: onPressed,
+      icon: Icon(icon),
+      label: Text(label),
+    );
+  }
+}
+
+/// Painel em vidro fosco à direita.
+class _SidePanel extends StatelessWidget {
+  const _SidePanel({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Frosted(
+      radius: 22,
+      sigma: 24,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xFF15161D).withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _EpisodeRow extends StatefulWidget {
+  const _EpisodeRow({required this.episode, required this.onTap});
+
+  final api.Episode episode;
+  final VoidCallback onTap;
+
+  @override
+  State<_EpisodeRow> createState() => _EpisodeRowState();
+}
+
+class _EpisodeRowState extends State<_EpisodeRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final ep = widget.episode;
+    return Pressable(
+      onHighlight: (v) => setState(() => _hover = v),
+      onTap: widget.onTap,
+      child: AnimatedContainer(
+        foregroundDecoration: tvRing(_hover, 14),
+        duration: Motion.fast,
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: _hover ? Colors.white.withValues(alpha: 0.07) : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 132,
+              height: 74,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    NetImage(url: ep.thumbnail, icon: Icons.tv_rounded),
+                    AnimatedOpacity(
+                      opacity: _hover ? 1 : 0,
+                      duration: Motion.fast,
+                      child: Container(
+                        color: Colors.black.withValues(alpha: 0.4),
+                        child: const Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 34),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${ep.episode ?? '?'}. ${ep.title ?? 'Episódio ${ep.episode ?? ''}'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  if (ep.released != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      formatDatePt(ep.released!),
+                      style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StreamRow extends StatefulWidget {
+  const _StreamRow({
+    required this.stream,
+    required this.onPlay,
+    this.rank,
+    this.ranking = false,
+    this.addonName,
+  });
+
+  final api.StreamItem stream;
+  final VoidCallback onPlay;
+
+  /// Resultado da verificação (torrents).
+  final sources.SourceRank? rank;
+
+  /// Verificação em andamento.
+  final bool ranking;
+
+  /// Mostrado quando a lista mistura addons (modo "Melhores").
+  final String? addonName;
+
+  @override
+  State<_StreamRow> createState() => _StreamRowState();
+}
+
+class _StreamRowState extends State<_StreamRow> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final s = widget.stream;
+    return Pressable(
+      onHighlight: (v) => setState(() => _hover = v),
+      onTap: widget.onPlay,
+      child: AnimatedContainer(
+        foregroundDecoration: tvRing(_hover, 14),
+        duration: Motion.fast,
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+        decoration: BoxDecoration(
+          color: _hover ? accent.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _hover ? accent.withValues(alpha: 0.4) : Colors.transparent),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (widget.addonName != null)
+                    Text(
+                      widget.addonName!.toUpperCase(),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                  Text(
+                    s.name ?? (s.isTorrent ? 'Torrent' : 'Link'),
+                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  if (ptAudioOfStream(s) != PtAudio.no) ...[
+                    const SizedBox(height: 6),
+                    _PtBadge(level: ptAudioOfStream(s)),
+                  ],
+                  if (s.isTorrent) ...[
+                    const SizedBox(height: 6),
+                    _Availability(rank: widget.rank, ranking: widget.ranking),
+                  ],
+                  if (s.description != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      s.description!,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            AnimatedScale(
+              scale: _hover ? 1.12 : 1,
+              duration: Motion.fast,
+              child: Icon(Icons.play_circle_fill_rounded, size: 34, color: _hover ? accent : Colors.white70),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Linha de disponibilidade de um torrent: bolinha colorida, veredito e o que
+/// foi medido ("230 seeders agora · 4,2 MiB/s da última vez").
+class _Availability extends StatelessWidget {
+  const _Availability({required this.rank, required this.ranking});
+
+  final sources.SourceRank? rank;
+  final bool ranking;
+
+  static Color colorFor(String verdict) => switch (verdict) {
+    'excelente' => const Color(0xFF3DDC84),
+    'boa' => const Color(0xFF9BD860),
+    'fraca' => const Color(0xFFFFB74D),
+    'sem seeders' => const Color(0xFFFF6B6B),
+    _ => Colors.white38,
+  };
+
+  static String _mibs(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final r = rank;
+    if (r == null) {
+      return Text(
+        ranking ? 'verificando nos trackers…' : 'não verificada',
+        style: theme.textTheme.labelSmall?.copyWith(color: Colors.white38),
+      );
+    }
+    final color = colorFor(r.verdict);
+    final parts = <String>[
+      if (r.seeders >= 0)
+        '${r.seeders} seeders agora'
+      else if (r.announced >= 0)
+        '👤 ${r.announced} anunciados',
+      if (r.seeders >= 0 && r.leechers > 0) '${r.leechers} baixando',
+      if (r.pastSpeedMibs != null) '${_mibs(r.pastSpeedMibs!)} MiB/s da última vez',
+      if (r.pastSpeedMibs == null && r.pastFailures > 0 && r.pastSessions == 0) 'falhou antes',
+      if (r.pastStallRatio != null && r.pastStallRatio! >= 0.02) 'travou antes',
+    ];
+    final tip = [
+      if (r.seeders >= 0) '${r.trackersKnown} trackers conhecem este torrent',
+      if (r.latencyMs >= 0) 'resposta mais rápida: ${r.latencyMs} ms',
+      if (r.announced >= 0) 'o addon anuncia ${r.announced} seeders',
+      if (r.pastSessions > 0) 'tocado ${r.pastSessions}x neste PC',
+      if (r.pastTtffMs != null)
+        'começou a tocar em ${(r.pastTtffMs!.toInt() / 1000).toStringAsFixed(1)} s em média',
+      if (r.pastStallRatio != null)
+        r.pastStallRatio! < 0.005
+            ? 'não travou'
+            : 'ficou travado ${(r.pastStallRatio! * 100).toStringAsFixed(1)}% do tempo',
+      if (r.pastWaitMs != null)
+        'começou em ${(r.pastWaitMs!.toInt() / 1000).toStringAsFixed(1)} s da última vez',
+    ].join('\n');
+    return Tooltip(
+      message: tip.isEmpty ? 'Sem dados medidos' : tip,
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color,
+              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 6)],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            r.verdict[0].toUpperCase() + r.verdict.substring(1),
+            style: theme.textTheme.labelMedium?.copyWith(color: color, fontWeight: FontWeight.w800),
+          ),
+          if (parts.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '· ${parts.join(' · ')}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(color: Colors.white70),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

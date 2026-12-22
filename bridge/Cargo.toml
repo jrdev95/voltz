@@ -1,0 +1,33 @@
+[package]
+# O nome "rust_lib_app" é o que o código Dart gerado procura ao carregar a DLL;
+# por isso fica o nome do template.
+name = "rust_lib_app"
+version = "0.1.0"
+edition = "2021"
+description = "Ponte entre o app Flutter e o core em Rust do Voltz"
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+flutter_rust_bridge = "=2.13.0"
+trackerboost-updater = { path = "../updater" }
+trackerboost-addons = { path = "../addons" }
+trackerboost-engine = { path = "../engine" }
+trackerboost-core = { path = "../core" }
+trackerboost-probe = { path = "../probe" }
+serde = { version = "1", features = ["derive"] }
+# join_all: consulta vários catálogos em paralelo.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Campos extras dos addons (gêneros, nota) vêm como JSON livre.
+serde_json = "1"
+# Runtime próprio para o código async do core (reqwest precisa do Tokio).
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs"] }
+anyhow = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt"] }
+tempfile = "3"

@@ -1,0 +1,19 @@
+# Números de erro do Voltz
+
+| Número | O que é | O que fazer |
+|---|---|---|
+| 100 | Sem conexão com a internet | Conferir o Wi-Fi ou o cabo |
+| 101 | O DNS da rede não encontrou o endereço | Trocar o DNS do aparelho para 1.1.1.1 ou 8.8.8.8 |
+| 102 | O DNS desviou o endereço para dentro da rede | Trocar o DNS |
+| 103 | O servidor demorou demais | Tentar de novo |
+| 104 | A conexão segura falhou | Conferir data e hora do aparelho |
+| 105 | Outra falha de rede | Tentar mais tarde |
+| 201 a 204 | Link do addon errado, incompleto ou inseguro | Copiar o link de novo |
+| 301 a 304 | Resposta do addon inválida, grande demais ou sem o conteúdo | Tentar mais tarde ou trocar de addon |
+| 401 a 599 | Código HTTP do próprio servidor (404, 503...) | Ver a dica na tela |
+| 701 | Sem espaço no aparelho | Liberar espaço |
+| 702 | Nenhum par respondeu | Escolher outra opção com mais seeds |
+| 703 a 705 | Torrent sem vídeo, ou o motor não abriu | Escolher outra opção ou reabrir o app |
+| 706 | Sem permissão para gravar | Trocar a pasta do cache |
+| 801 | Valor recusado nos ajustes | A mensagem diz o que é aceito |
+| 999 | Não identificado | Abrir "Detalhes" e anotar o texto |

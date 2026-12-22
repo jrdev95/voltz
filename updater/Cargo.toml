@@ -1,0 +1,25 @@
+[package]
+name = "trackerboost-updater"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Atualização diária da lista de trackers, com cache local e fallback"
+
+[dependencies]
+trackerboost-net = { path = "../net" }
+trackerboost-core = { path = "../core" }
+url = "2.5"
+thiserror = "2"
+# Runtime assíncrono: timers, locks e arquivos sem bloquear a interface.
+tokio = { version = "1", features = ["rt", "time", "sync", "fs", "macros"] }
+# Cliente HTTPS. Sem os padrões para não puxar recursos que não usamos.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
+# Só para o arquivo status.json (data e resultado da última atualização).
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# join_all: baixa todas as fontes em paralelo (já vem junto com o reqwest).
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "test-util"] }
+tempfile = "3"

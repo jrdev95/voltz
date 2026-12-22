@@ -1,0 +1,22 @@
+[package]
+name = "trackerboost-probe"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Disponibilidade real das fontes: scrape UDP/HTTP nos trackers, histórico local e nota"
+
+[dependencies]
+trackerboost-net = { path = "../net" }
+# is_internal e o resolvedor que barra IPs internos (mesma proteção dos addons).
+trackerboost-addons = { path = "../addons" }
+url = "2.5"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "fs", "macros"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+tempfile = "3"

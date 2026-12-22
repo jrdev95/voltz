@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Voltz
+Comment=Filmes e séries com mais pares e menos espera
+Exec=voltz
+Icon=voltz
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=app.voltz.player
