@@ -9,8 +9,25 @@ import '../src/rust/api/settings.dart' as settings;
 import '../src/rust/api/sources.dart' as sources;
 import '../src/rust/api/update.dart';
 import '../util/device.dart';
+import '../util/paced_binding.dart';
 import '../widgets/app_update.dart';
 import '../widgets/common.dart';
+import '../widgets/frame_meter.dart';
+import '../widgets/panel.dart';
+import '../widgets/setting_rows.dart';
+
+part 'settings_mobile.dart';
+
+/// Um dado que a pessoa pode apagar.
+typedef _DataItem = ({
+  IconData icon,
+  String title,
+  String subtitle,
+  String question,
+  String effect,
+  Future<void> Function() action,
+  String done,
+});
 
 /// Ajustes: rede (limites, uTP, UPnP, porta, pares), armazenamento (pasta do
 /// cache), reprodução, privacidade e dados, e informações do app.
@@ -74,17 +91,16 @@ class _SettingsPageState extends State<SettingsPage> {
     cacheDir: _cacheDir.text.trim(),
   );
 
-  bool get _dirty {
-    final c = _current;
-    final s = _saved;
-    return c.uploadLimitKib != s.uploadLimitKib ||
-        c.downloadLimitKib != s.downloadLimitKib ||
-        c.utp != s.utp ||
-        c.upnp != s.upnp ||
-        c.listenPort != s.listenPort ||
-        c.peerLimit != s.peerLimit ||
-        c.cacheDir != s.cacheDir;
-  }
+  bool get _dirty => !_same(_current, _saved);
+
+  static bool _same(settings.EngineSettings a, settings.EngineSettings b) =>
+      a.uploadLimitKib == b.uploadLimitKib &&
+      a.downloadLimitKib == b.downloadLimitKib &&
+      a.utp == b.utp &&
+      a.upnp == b.upnp &&
+      a.listenPort == b.listenPort &&
+      a.peerLimit == b.peerLimit &&
+      a.cacheDir == b.cacheDir;
 
   Future<void> _save() async {
     setState(() {
@@ -115,6 +131,59 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  /// Celular: muda e já salva.
+  void _change(VoidCallback change) {
+    setState(change);
+    _autoSave();
+  }
+
+  /// Salva sem botão. O que mudar durante a gravação é salvo em seguida; se
+  /// falhar, a tela volta ao que está valendo de fato.
+  Future<void> _autoSave() async {
+    if (_saving) return;
+    _saving = true;
+    setState(() => _error = null);
+    try {
+      while (mounted && _dirty) {
+        final result = await settings.setEngineSettings(settings: _current);
+        // O core pode corrigir um valor; só mostra o corrigido se nada mudou enquanto isso.
+        final sent = settings.getEngineSettings();
+        if (!mounted) return;
+        final stuck = _same(sent, _saved);
+        setState(() {
+          _saved = sent;
+          _needsRestart = _needsRestart || result.needsRestart;
+        });
+        if (stuck) break;
+      }
+      if (mounted && _dirty) setState(() => _show(_saved));
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _show(_saved);
+        });
+      }
+    } finally {
+      _saving = false;
+      if (mounted) _loadStorage();
+    }
+  }
+
+  void _setPreferPt(bool v) {
+    setState(() => _preferPt = v);
+    VideoPrefs.load().copyWith(preferPtAudio: v).save();
+  }
+
+  Future<void> _setProbe(bool v) async {
+    setState(() => _probe = v);
+    try {
+      await sources.setProbeSources(enabled: v);
+    } catch (_) {
+      if (mounted) setState(() => _probe = !v);
+    }
+  }
+
   bool _checkingUpdate = false;
 
   Future<void> _checkUpdate() async {
@@ -136,22 +205,24 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _restoreDefaults() {
-    final d = settings.defaultEngineSettings();
-    setState(() {
-      _upload.text = '${d.uploadLimitKib}';
-      _download.text = '${d.downloadLimitKib}';
-      _port.text = '${d.listenPort}';
-      _cacheDir.text = d.cacheDir;
-      _utp = d.utp;
-      _upnp = d.upnp;
-      _peers = d.peerLimit.toDouble();
-    });
+    setState(() => _show(settings.defaultEngineSettings()));
+  }
+
+  /// Põe estes valores nos campos.
+  void _show(settings.EngineSettings s) {
+    _upload.text = '${s.uploadLimitKib}';
+    _download.text = '${s.downloadLimitKib}';
+    _port.text = '${s.listenPort}';
+    _cacheDir.text = s.cacheDir;
+    _utp = s.utp;
+    _upnp = s.upnp;
+    _peers = s.peerLimit.toDouble();
   }
 
   Future<void> _confirmAndRun(String title, String body, Future<void> Function() action, String done) async {
-    final ok = await showDialog<bool>(
+    final ok = await showPanel<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppPanel(
         title: Text(title),
         content: Text(body),
         actions: [
@@ -169,6 +240,47 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _clear(_DataItem d) => _confirmAndRun(d.question, d.effect, d.action, d.done);
+
+  late final _dataItems = <_DataItem>[
+    (
+      icon: Icons.history_rounded,
+      title: '"Continuar assistindo"',
+      subtitle: 'Onde você parou em cada filme e série.',
+      question: 'Apagar "Continuar assistindo"?',
+      effect: 'A lista da tela inicial fica vazia e os vídeos voltam a começar do início.',
+      action: () async => WatchHistory.instance.clear(),
+      done: '"Continuar assistindo" apagado.',
+    ),
+    (
+      icon: Icons.auto_awesome_rounded,
+      title: 'Histórico das fontes',
+      subtitle: 'Velocidade, espera e travamentos de cada torrent (usado na nota).',
+      question: 'Apagar o histórico das fontes?',
+      effect: 'A nota das fontes volta a usar só os trackers e o que o addon informa.',
+      action: settings.clearSourceHistory,
+      done: 'Histórico das fontes apagado.',
+    ),
+    (
+      icon: Icons.hub_outlined,
+      title: 'Pares guardados',
+      subtitle: 'Pares que já funcionaram, tentados primeiro ao reabrir um torrent.',
+      question: 'Apagar os pares guardados?',
+      effect: 'Reabrir um vídeo pode demorar um pouco mais até achar pares de novo.',
+      action: settings.clearPeerCache,
+      done: 'Pares guardados apagados.',
+    ),
+    (
+      icon: Icons.insights_rounded,
+      title: 'Registro de sessões',
+      subtitle: 'O que aparece no Painel.',
+      question: 'Apagar o registro de sessões?',
+      effect: 'O Painel volta a ficar vazio.',
+      action: settings.clearSessionLog,
+      done: 'Registro de sessões apagado.',
+    ),
+  ];
+
   Future<void> _openFolder(String path) async {
     final ok = await launchUrl(Uri.file(path));
     if (!ok && mounted) {
@@ -178,6 +290,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (isCompact(context)) return _MobileSettings(this);
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final storage = _storage;
@@ -363,10 +476,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: _preferPt,
-                  onChanged: (v) {
-                    setState(() => _preferPt = v);
-                    VideoPrefs.load().copyWith(preferPtAudio: v).save();
-                  },
+                  onChanged: _setPreferPt,
                   title: const Text('Dublado / PT-BR primeiro'),
                   subtitle: const Text(
                     'Põe os lançamentos com áudio em português no topo e começa no áudio em português.',
@@ -375,14 +485,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   value: _probe,
-                  onChanged: (v) async {
-                    setState(() => _probe = v);
-                    try {
-                      await sources.setProbeSources(enabled: v);
-                    } catch (_) {
-                      if (mounted) setState(() => _probe = !v);
-                    }
-                  },
+                  onChanged: _setProbe,
                   title: const Text('Verificar fontes nos trackers'),
                   subtitle: const Text('Consulta os seeders reais de cada torrent antes de você escolher.'),
                 ),
@@ -392,55 +495,13 @@ class _SettingsPageState extends State<SettingsPage> {
           SectionCard(
             icon: Icons.privacy_tip_outlined,
             title: 'Privacidade e dados',
-            subtitle: 'Tudo isto fica só neste computador.',
+            subtitle: Device.isAndroid
+                ? 'Tudo isto fica só neste aparelho.'
+                : 'Tudo isto fica só neste computador.',
             child: Column(
               children: [
-                _DataRow(
-                  icon: Icons.history_rounded,
-                  title: '"Continuar assistindo"',
-                  subtitle: 'Onde você parou em cada filme e série.',
-                  onClear: () => _confirmAndRun(
-                    'Apagar "Continuar assistindo"?',
-                    'A lista da tela inicial fica vazia e os vídeos voltam a começar do início.',
-                    () async {
-                      WatchHistory.instance.clear();
-                    },
-                    '"Continuar assistindo" apagado.',
-                  ),
-                ),
-                _DataRow(
-                  icon: Icons.auto_awesome_rounded,
-                  title: 'Histórico das fontes',
-                  subtitle: 'Velocidade, espera e travamentos de cada torrent (usado na nota).',
-                  onClear: () => _confirmAndRun(
-                    'Apagar o histórico das fontes?',
-                    'A nota das fontes volta a usar só os trackers e o que o addon informa.',
-                    settings.clearSourceHistory,
-                    'Histórico das fontes apagado.',
-                  ),
-                ),
-                _DataRow(
-                  icon: Icons.hub_outlined,
-                  title: 'Pares guardados',
-                  subtitle: 'Pares que já funcionaram, tentados primeiro ao reabrir um torrent.',
-                  onClear: () => _confirmAndRun(
-                    'Apagar os pares guardados?',
-                    'Reabrir um vídeo pode demorar um pouco mais até achar pares de novo.',
-                    settings.clearPeerCache,
-                    'Pares guardados apagados.',
-                  ),
-                ),
-                _DataRow(
-                  icon: Icons.insights_rounded,
-                  title: 'Registro de sessões',
-                  subtitle: 'O que aparece no Painel.',
-                  onClear: () => _confirmAndRun(
-                    'Apagar o registro de sessões?',
-                    'O Painel volta a ficar vazio.',
-                    settings.clearSessionLog,
-                    'Registro de sessões apagado.',
-                  ),
-                ),
+                for (final d in _dataItems)
+                  _DataRow(icon: d.icon, title: d.title, subtitle: d.subtitle, onClear: () => _clear(d)),
               ],
             ),
           ),
@@ -461,6 +522,32 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
                 const SizedBox(height: 6),
+                if (!Device.isAndroid)
+                  ValueListenableBuilder(
+                    valueListenable: maxFluidity,
+                    builder: (context, on, _) => SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: on,
+                      onChanged: setMaxFluidity,
+                      title: const Text('Fluidez máxima'),
+                      subtitle: const Text(
+                        'Em monitores acima de 100 Hz, desenha em todas as atualizações da tela. '
+                        'Usa cerca do dobro da placa de vídeo ao rolar e passar o mouse.',
+                      ),
+                    ),
+                  ),
+                ValueListenableBuilder(
+                  valueListenable: showFrameMeter,
+                  builder: (context, on, _) => SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: on,
+                    onChanged: (v) => showFrameMeter.value = v,
+                    title: const Text('Medidor de desempenho'),
+                    subtitle: const Text(
+                      'Mostra num canto da tela o tempo de cada quadro, até fechar o app.',
+                    ),
+                  ),
+                ),
                 if (storage != null)
                   Row(
                     children: [

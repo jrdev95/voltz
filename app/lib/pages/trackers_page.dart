@@ -90,14 +90,28 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
             subtitle: lastSuccess == null
                 ? 'Listas públicas que ajudam a achar mais pares'
                 : 'Listas atualizadas ${relativeTime(lastSuccess)} · renovam a cada 24 h',
-            trailing: FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-              onPressed: _updating || status == null ? null : _update,
-              icon: _updating
-                  ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.refresh_rounded),
-              label: Text(_updating ? 'Atualizando…' : 'Atualizar agora'),
-            ),
+            trailing: isCompact(context)
+                ? IconButton(
+                    tooltip: 'Atualizar agora',
+                    onPressed: _updating || status == null ? null : _update,
+                    icon: _updating
+                        ? const SizedBox.square(
+                            dimension: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded),
+                  )
+                : FilledButton.icon(
+                    style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+                    onPressed: _updating || status == null ? null : _update,
+                    icon: _updating
+                        ? const SizedBox.square(
+                            dimension: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded),
+                    label: Text(_updating ? 'Atualizando…' : 'Atualizar agora'),
+                  ),
           ),
           if (_fatalError != null) FailureCard(error: _fatalError!),
           if (status == null && _fatalError == null) ...const [
@@ -123,13 +137,13 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
               subtitle: 'Quantos trackers do Voltz entram em cada vídeo, além dos do addon.',
               child: _PresetPicker(),
             ),
-            const SectionCard(
+            SectionCard(
               icon: Icons.auto_awesome_rounded,
               title: 'Seleção inteligente de fontes',
               subtitle:
                   'Antes de tocar, pergunta aos trackers quantos seeders cada torrent tem de verdade '
-                  'e junta com a velocidade que cada fonte já entregou neste PC, para pôr as melhores no topo.',
-              child: _ProbeSwitch(),
+                  'e junta com a velocidade que cada fonte já entregou ${Device.here}, para pôr as melhores no topo.',
+              child: const _ProbeSwitch(),
             ),
             SectionCard(
               icon: Icons.push_pin_rounded,
@@ -212,6 +226,7 @@ class _PresetPickerState extends State<_PresetPicker> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SegmentedButton<String>(
+          expandedInsets: isCompact(context) ? EdgeInsets.zero : null, // celular: largura toda
           showSelectedIcon: false,
           segments: [
             for (final (value, label, icon) in const [
@@ -554,12 +569,12 @@ class _ProbeSwitchState extends State<_ProbeSwitch> {
           subtitle: Text(
             _on
                 ? 'Ligado: leva até ~3 s ao abrir os streams; a lista aparece antes e reordena sozinha.'
-                : 'Desligado: usa só o número anunciado pelo addon e o histórico deste PC.',
+                : 'Desligado: usa só o número anunciado pelo addon e o histórico ${Device.isAndroid ? 'deste aparelho' : 'deste PC'}.',
           ),
         ),
         Text(
           'A consulta envia aos trackers públicos só o código de cada torrent (o mesmo que o player '
-          'envia ao tocar). O histórico de velocidade fica apenas neste computador.',
+          'envia ao tocar). O histórico de velocidade fica apenas ${Device.here}.',
           style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
         ),
       ],

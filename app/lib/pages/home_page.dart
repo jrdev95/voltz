@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +9,7 @@ import '../widgets/catalog_row_view.dart';
 import '../widgets/common.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/featured_banner.dart';
+import '../widgets/mobile_hero.dart';
 import '../widgets/side_nav.dart' show SideNav;
 import '../widgets/smooth_scroll.dart';
 import 'player_page.dart';
@@ -235,7 +235,9 @@ class _HomePageState extends State<HomePage> {
     // Altura inteira: fração de pixel deixa uma linha fina no fim da imagem.
     final bannerHeight = (MediaQuery.sizeOf(context).height * 0.72).clamp(480.0, 780.0).roundToDouble();
     // As fileiras sobem um pouco por cima do fim do destaque, como no Stremio.
-    const overlap = 64.0;
+    // No celular em pé o destaque é um carrossel: as fileiras vêm logo abaixo.
+    final compact = isCompact(context);
+    final overlap = compact ? 0.0 : 64.0;
     Widget content;
     if (_error != null) {
       content = ListView(
@@ -247,11 +249,17 @@ class _HomePageState extends State<HomePage> {
     } else {
       final list = ListView(
         controller: _scroll,
-        padding: const EdgeInsets.only(bottom: 48),
+        // Sempre dá para puxar e recarregar, mesmo com pouca coisa na tela.
+        physics: compact ? const AlwaysScrollableScrollPhysics() : null,
+        padding: EdgeInsets.only(bottom: compact ? 24 : 48),
         children: [
           AnimatedSwitcher(
             duration: Motion.slow,
-            child: _featured.isNotEmpty
+            child: compact && _featured.isNotEmpty
+                ? MobileHero(key: ValueKey(_refreshToken), items: _featured)
+                : compact && !_anyRowLoaded && catalogs.isNotEmpty
+                ? const MobileHeroSkeleton(key: ValueKey('hero-loading'))
+                : _featured.isNotEmpty
                 ? FeaturedBanner(
                     key: ValueKey(_refreshToken),
                     items: _featured,
@@ -259,11 +267,11 @@ class _HomePageState extends State<HomePage> {
                     bottomInset: overlap + 12,
                   )
                 : _anyRowLoaded || catalogs.isEmpty
-                ? const SizedBox(key: ValueKey('no-banner'), height: 96 + overlap)
+                ? SizedBox(key: const ValueKey('no-banner'), height: 96 + overlap)
                 : Skeleton(key: const ValueKey('banner-loading'), height: bannerHeight, radius: 0),
           ),
           Transform.translate(
-            offset: const Offset(0, -overlap),
+            offset: Offset(0, -overlap),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -286,7 +294,13 @@ class _HomePageState extends State<HomePage> {
         ],
       );
       // Tamanho mudou (fileira chegou ou sumiu) ou rolou: vê se falta montar mais.
-      content = !Device.isTv
+      content = compact
+          ? RefreshIndicator(
+              edgeOffset: MediaQuery.paddingOf(context).top + 80,
+              onRefresh: () async => _refresh(),
+              child: list,
+            )
+          : !Device.isTv
           ? list
           : NotificationListener<ScrollMetricsNotification>(
               onNotification: (n) => _onMetrics(n.metrics),
@@ -336,8 +350,8 @@ class _HomePageState extends State<HomePage> {
                 alignment: Alignment.center,
                 children: [
                   Padding(
-                    padding: isCompact(context)
-                        ? const EdgeInsets.fromLTRB(16, 0, 76, 0)
+                    padding: compact
+                        ? const EdgeInsets.symmetric(horizontal: 16)
                         : const EdgeInsets.symmetric(horizontal: SideNav.width + 120),
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 520),
@@ -349,14 +363,16 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                   ),
-                  Positioned(
-                    right: isCompact(context) ? 16 : 32,
-                    child: _TopIconButton(
-                      icon: Icons.refresh_rounded,
-                      tooltip: 'Recarregar catálogos',
-                      onPressed: catalogs == null ? null : _refresh,
+                  // Celular em pé: é só puxar a tela para baixo.
+                  if (!compact)
+                    Positioned(
+                      right: 32,
+                      child: _TopIconButton(
+                        icon: Icons.refresh_rounded,
+                        tooltip: 'Recarregar catálogos',
+                        onPressed: catalogs == null ? null : _refresh,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -369,7 +385,7 @@ class _HomePageState extends State<HomePage> {
 
 /// Recuo das fileiras e do texto do destaque: a barra lateral fica por cima
 /// (no celular em pé não há barra lateral).
-double _insetOf(BuildContext context) => isCompact(context) ? 20 : SideNav.width + 36;
+double _insetOf(BuildContext context) => isCompact(context) ? 16 : SideNav.width + 36;
 
 /// Botão redondo translúcido do topo (mesmo estilo da busca).
 class _TopIconButton extends StatelessWidget {
@@ -445,40 +461,34 @@ class _SearchPill extends StatelessWidget {
         label: Text(controller.text.isEmpty ? 'Buscar' : controller.text),
       );
     }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: TextField(
-          controller: controller,
-          onSubmitted: onSubmitted,
-          onChanged: onChanged,
-          textInputAction: TextInputAction.search,
-          style: const TextStyle(fontSize: 15),
-          decoration: InputDecoration(
-            hintText: 'Buscar ou colar link',
-            hintStyle: const TextStyle(color: Colors.white60),
-            filled: true,
-            fillColor: Colors.white.withValues(alpha: 0.1),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(26), borderSide: BorderSide.none),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(26),
-              borderSide: BorderSide.none,
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(26),
-              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
-            ),
-            prefixIcon: const Padding(
-              padding: EdgeInsets.only(left: 18, right: 8),
-              child: Icon(Icons.search_rounded),
-            ),
-            suffixIcon: controller.text.isEmpty
-                ? null
-                : IconButton(tooltip: 'Limpar', onPressed: onClear, icon: const Icon(Icons.close_rounded)),
-          ),
+    return TextField(
+      controller: controller,
+      onSubmitted: onSubmitted,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      style: const TextStyle(fontSize: 15),
+      decoration: InputDecoration(
+        hintText: 'Buscar ou colar link',
+        hintStyle: const TextStyle(color: Colors.white60),
+        filled: true,
+        fillColor: const Color(0xD9262732),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(26), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(26),
+          borderSide: BorderSide.none,
         ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(26),
+          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+        ),
+        prefixIcon: const Padding(
+          padding: EdgeInsets.only(left: 18, right: 8),
+          child: Icon(Icons.search_rounded),
+        ),
+        suffixIcon: controller.text.isEmpty
+            ? null
+            : IconButton(tooltip: 'Limpar', onPressed: onClear, icon: const Icon(Icons.close_rounded)),
       ),
     );
   }

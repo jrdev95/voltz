@@ -14,14 +14,16 @@ import 'src/rust/api/app.dart' as core;
 import 'src/rust/api/trackers.dart' as trackers_api;
 import 'src/rust/frb_generated.dart';
 import 'util/device.dart';
+import 'util/paced_binding.dart';
 import 'util/tv.dart';
 import 'widgets/app_update.dart';
 import 'widgets/common.dart';
+import 'widgets/frame_meter.dart';
 import 'widgets/intro.dart';
 import 'widgets/side_nav.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  PacedBinding.ensureInitialized();
   // Inicializa o player de vídeo (libmpv).
   MediaKit.ensureInitialized();
   // Carrega a biblioteca Rust (rust_lib_app.dll no Windows) antes da interface.
@@ -29,6 +31,7 @@ Future<void> main() async {
   await Device.init();
   final dir = Device.filesDir;
   if (dir != null) core.setDataDir(path: dir);
+  loadFluidity();
   runApp(const VoltzApp());
 }
 
@@ -41,6 +44,7 @@ const _surface = Color(0xFF15161D);
 ThemeData _theme() {
   final scheme = ColorScheme.fromSeed(seedColor: _accent, brightness: Brightness.dark).copyWith(
     primary: _accent,
+    onPrimary: Colors.white,
     surface: _background,
     surfaceContainerLow: _surface,
     surfaceContainer: const Color(0xFF17181F),
@@ -215,24 +219,26 @@ class VoltzApp extends StatelessWidget {
       ),
       // TV: nos campos de texto, ▲/▼ do controle saem do campo (senão o foco
       // fica preso), e o item em foco ganha um contorno claro.
-      builder: Device.isTv
-          ? (context, child) => Shortcuts(
-              shortcuts: const {
-                SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(
-                  TraversalDirection.up,
-                  ignoreTextFields: false,
+      builder: (context, child) => FrameMeter(
+        child: !Device.isTv
+            ? child!
+            : Shortcuts(
+                shortcuts: const {
+                  SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(
+                    TraversalDirection.up,
+                    ignoreTextFields: false,
+                  ),
+                  SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(
+                    TraversalDirection.down,
+                    ignoreTextFields: false,
+                  ),
+                },
+                child: Theme(
+                  data: _tvTheme(Theme.of(context)),
+                  child: FocusTraversalGroup(policy: _tvTraversal, child: child!),
                 ),
-                SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(
-                  TraversalDirection.down,
-                  ignoreTextFields: false,
-                ),
-              },
-              child: Theme(
-                data: _tvTheme(Theme.of(context)),
-                child: FocusTraversalGroup(policy: _tvTraversal, child: child!),
               ),
-            )
-          : null,
+      ),
       home: const Intro(child: AppShell()),
     );
   }
@@ -290,9 +296,12 @@ class _AppShellState extends State<AppShell> {
   // Muda ao abrir o Painel: ele relê as sessões.
   int _dashboardRevision = 0;
 
+  final _visited = {0};
+
   void _select(int i) {
     setState(() {
       _index = i;
+      _visited.add(i);
       if (i == _dashboardTab) _dashboardRevision++;
     });
     _refreshTrackerCount();
@@ -318,28 +327,31 @@ class _AppShellState extends State<AppShell> {
         // Todas as abas ficam vivas (mantêm busca e rolagem); só a visível
         // aparece, com fade na troca. A tela inicial ocupa a largura toda
         // (o destaque passa por baixo da barra); as outras começam depois dela.
+        // Cada uma só é montada na primeira visita: a abertura fica mais leve.
         for (var i = 0; i < pages.length; i++)
-          IgnorePointer(
-            ignoring: i != _index,
-            // Aba escondida também não recebe foco (Tab / controle da TV).
-            child: ExcludeFocus(
-              excluding: i != _index,
-              child: AnimatedOpacity(
-                opacity: i == _index ? 1 : 0,
-                duration: Motion.medium,
-                curve: Motion.curve,
-                child: TickerMode(
-                  enabled: i == _index,
-                  child: i == 0 || compact
-                      ? pages[i]
-                      : Padding(
-                          padding: const EdgeInsets.only(left: SideNav.width),
-                          child: pages[i],
-                        ),
+          if (_visited.contains(i))
+            IgnorePointer(
+              key: ValueKey(i),
+              ignoring: i != _index,
+              // Aba escondida também não recebe foco (Tab / controle da TV).
+              child: ExcludeFocus(
+                excluding: i != _index,
+                child: AnimatedOpacity(
+                  opacity: i == _index ? 1 : 0,
+                  duration: Motion.medium,
+                  curve: Motion.curve,
+                  child: TickerMode(
+                    enabled: i == _index,
+                    child: i == 0 || compact
+                        ? pages[i]
+                        : Padding(
+                            padding: const EdgeInsets.only(left: SideNav.width),
+                            child: pages[i],
+                          ),
+                  ),
                 ),
               ),
             ),
-          ),
         if (!compact)
           Positioned(
             left: 0,

@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../util/device.dart';
-import '../util/tv.dart';
 import 'common.dart';
 import 'pressable.dart';
 
@@ -151,7 +150,6 @@ class _RailItemState extends State<_RailItem> {
                   decoration: BoxDecoration(
                     color: accent,
                     borderRadius: const BorderRadius.horizontal(right: Radius.circular(3)),
-                    boxShadow: softShadow([BoxShadow(color: accent.withValues(alpha: 0.8), blurRadius: 10)]),
                   ),
                 ),
               ),
@@ -195,7 +193,6 @@ class _RailItemState extends State<_RailItem> {
                           color: const Color(0xF21E1F28),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                          boxShadow: softShadow(const [BoxShadow(color: Colors.black54, blurRadius: 12)]),
                         ),
                         child: Text(
                           widget.item.label,

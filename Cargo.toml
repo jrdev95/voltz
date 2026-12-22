@@ -9,6 +9,12 @@ edition = "2021"
 version = "0.1.0"
 license = "MIT"
 
+# Versão final: menor e mais rápida (importa nos processadores fracos das TVs),
+# em troca de uma compilação mais demorada.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 # librqbit 9.1.0 com o buffer antecipado do streaming proporcional ao arquivo
 # (ver vendor/librqbit/src/torrent_state/streaming.rs, "Voltz").
 [patch.crates-io]

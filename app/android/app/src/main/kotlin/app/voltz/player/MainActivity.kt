@@ -2,6 +2,7 @@ package app.voltz.player
 
 import android.app.UiModeManager
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import io.flutter.embedding.android.FlutterActivity
@@ -16,10 +17,16 @@ class MainActivity : FlutterActivity() {
         // Lido uma vez pelo Dart ao abrir (lib/util/device.dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "voltz/device")
             .setMethodCallHandler { call, result ->
-                if (call.method == "info") {
-                    result.success(mapOf("isTv" to isTv(), "filesDir" to filesDir.absolutePath))
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "info" -> result.success(mapOf("isTv" to isTv(), "filesDir" to filesDir.absolutePath))
+                    // SENSOR: vira de lado mesmo com a rotação automática desligada.
+                    "landscape" -> {
+                        requestedOrientation =
+                            if (call.arguments == true) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
             }
         updater = AppInstaller(this, flutterEngine.dartExecutor.binaryMessenger)

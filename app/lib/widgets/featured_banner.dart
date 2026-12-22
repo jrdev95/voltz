@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/catalog.dart';
@@ -26,16 +27,36 @@ class FeaturedBanner extends StatefulWidget {
   State<FeaturedBanner> createState() => _FeaturedBannerState();
 }
 
-class _FeaturedBannerState extends State<FeaturedBanner> with SingleTickerProviderStateMixin {
+class _FeaturedBannerState extends State<FeaturedBanner> {
   static const _interval = Duration(seconds: 9);
 
-  late final AnimationController _clock = AnimationController(vsync: this, duration: _interval)
-    ..addStatusListener((status) {
-      if (status == AnimationStatus.completed) _go(1);
-    });
+  /// Quanto falta para trocar (0 a 1), a passos: uma animação contínua faria a
+  /// placa de vídeo redesenhar a janela inteira a cada quadro, o tempo todo.
+  final _clock = ValueNotifier(0.0);
+  static const _step = Duration(milliseconds: 250);
+  Timer? _clockTimer;
+  bool _tabVisible = true;
 
-  /// TV: troca por um temporizador, e só com o foco no banner. Barrinha
-  /// enchendo sem parar faria a TV redesenhar a tela 60 vezes por segundo.
+  void _tick(Timer _) {
+    if (_paused || !_tabVisible) return;
+    // Janela minimizada ou atrás de outra: espera.
+    final life = WidgetsBinding.instance.lifecycleState;
+    if (life != null && life != AppLifecycleState.resumed) return;
+    // Rolou para as fileiras: ninguém está vendo o banner.
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != null && position.pixels > widget.height * 0.8) return;
+    final next = _clock.value + _step.inMilliseconds / _interval.inMilliseconds;
+    next >= 1 ? _go(1) : _clock.value = next;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Falso com outra aba, um título ou um vídeo por cima.
+    _tabVisible = TickerMode.valuesOf(context).enabled;
+  }
+
+  /// TV: troca só com o foco no banner, e sem barrinhas.
   Timer? _tvTimer;
 
   int _index = 0;
@@ -49,12 +70,13 @@ class _FeaturedBannerState extends State<FeaturedBanner> with SingleTickerProvid
     super.initState();
     _loadDetail(_index);
     _loadDetail(_index + 1);
-    if (widget.items.length > 1 && !Device.isTv) _clock.forward();
+    if (widget.items.length > 1 && !Device.isTv) _clockTimer = Timer.periodic(_step, _tick);
   }
 
   @override
   void dispose() {
     _tvTimer?.cancel();
+    _clockTimer?.cancel();
     _clock.dispose();
     super.dispose();
   }
@@ -76,9 +98,7 @@ class _FeaturedBannerState extends State<FeaturedBanner> with SingleTickerProvid
     if (n < 2) return;
     setState(() => _index = (_index + delta + n) % n);
     _loadDetail(_index + 1);
-    if (Device.isTv) return;
-    _clock.reset();
-    if (!_paused) _clock.forward();
+    _clock.value = 0;
   }
 
   void _jump(int i) => _go(i - _index);
@@ -93,14 +113,7 @@ class _FeaturedBannerState extends State<FeaturedBanner> with SingleTickerProvid
         .animateTo(0, duration: TvTraversalPolicy.duration, curve: Curves.easeOutCubic);
   }
 
-  void _togglePause() {
-    setState(() => _paused = !_paused);
-    if (_paused) {
-      _clock.stop();
-    } else {
-      _clock.forward();
-    }
-  }
+  void _togglePause() => setState(() => _paused = !_paused);
 
   @override
   Widget build(BuildContext context) {
@@ -126,11 +139,15 @@ class _FeaturedBannerState extends State<FeaturedBanner> with SingleTickerProvid
             ),
           ),
           // Escurece à esquerda (texto) e embaixo (fileiras).
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [bg.withValues(alpha: 0.92), bg.withValues(alpha: 0.55), bg.withValues(alpha: 0)],
-                stops: const [0, 0.38, 0.7],
+          FractionallySizedBox(
+            widthFactor: 0.7,
+            alignment: Alignment.centerLeft,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [bg.withValues(alpha: 0.92), bg.withValues(alpha: 0.55), bg.withValues(alpha: 0)],
+                  stops: const [0, 0.54, 1],
+                ),
               ),
             ),
           ),
@@ -351,7 +368,7 @@ class _Pager extends StatelessWidget {
 
   final int count;
   final int index;
-  final Animation<double> clock;
+  final ValueListenable<double> clock;
   final bool paused;
   final VoidCallback onPrev;
   final VoidCallback onNext;

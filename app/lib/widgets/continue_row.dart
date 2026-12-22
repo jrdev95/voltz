@@ -6,9 +6,14 @@ import '../player/watch_history.dart';
 import '../util/device.dart';
 import '../util/tv.dart';
 import 'common.dart';
+import 'panel.dart';
 import 'pressable.dart';
 import 'side_nav.dart' show accent;
 import 'smooth_scroll.dart';
+
+// Celular em pé: cartões deitados, com a imagem de fundo do título.
+const double _wideWidth = 240;
+const double _wideHeight = 135;
 
 /// "Continuar assistindo": capas com a barra de progresso; clicar volta ao
 /// vídeo de onde parou. Some quando não há nada no histórico.
@@ -63,10 +68,14 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
                           Expanded(
                             child: Text(
                               'Continuar assistindo',
-                              style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                              style:
+                                  (isCompact(context)
+                                          ? theme.textTheme.titleMedium
+                                          : theme.textTheme.headlineSmall)
+                                      ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                           ),
-                          if (entries.length > 5) ...[
+                          if (entries.length > 5 && !isCompact(context)) ...[
                             IconButton(
                               onPressed: () => _page(-1),
                               icon: const Icon(Icons.chevron_left_rounded),
@@ -80,14 +89,14 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
                       ),
                     ),
                     SizedBox(
-                      height: posterHeightOf(context) + 76,
+                      height: isCompact(context) ? _wideHeight + 56 : posterHeightOf(context) + 76,
                       child: ListView.separated(
                         controller: _scroll,
                         scrollDirection: Axis.horizontal,
                         clipBehavior: Clip.none,
                         padding: EdgeInsets.fromLTRB(RowInset.of(context), 6, 40, 0),
                         itemCount: entries.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 18),
+                        separatorBuilder: (_, _) => SizedBox(width: isCompact(context) ? 12 : 18),
                         itemBuilder: (context, i) =>
                             _ContinueCard(key: ValueKey(entries[i].target.metaId), entry: entries[i]),
                       ),
@@ -127,29 +136,64 @@ class _ContinueCardState extends State<_ContinueCard> {
     );
   }
 
+  /// "T2E1 · faltam 50 min".
+  String get _subtitle {
+    final e = widget.entry;
+    final t = e.target;
+    final remaining = e.durationMs - e.positionMs;
+    final left = Duration(milliseconds: remaining < 0 ? 0 : remaining);
+    return [
+      if (t.season != null && t.episode != null) 'T${t.season}E${t.episode}',
+      if (e.durationMs > 0)
+        'faltam ${_formatLeft(left)}'
+      else
+        'parou em ${_formatLeft(Duration(milliseconds: e.positionMs))}',
+    ].join('  ·  ');
+  }
+
   /// Segurar a capa (toque longo ou OK no controle): detalhes e remover.
   Future<void> _menu() async {
     final t = widget.entry.target;
-    final pick = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(t.name),
+    final theme = Theme.of(context);
+    final code = t.season != null && t.episode != null ? ' T${t.season}E${t.episode}' : '';
+    final pick = await showOptions<String>(
+      context,
+      title: t.name,
+      header: Row(
         children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'details'),
-            child: const ListTile(leading: Icon(Icons.info_outline_rounded), title: Text('Detalhes')),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(width: 48, height: 72, child: NetImage(url: t.poster ?? t.background)),
           ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(context, 'remove'),
-            child: const ListTile(
-              leading: Icon(Icons.close_rounded),
-              title: Text('Remover de "Continuar assistindo"'),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
             ),
           ),
         ],
       ),
+      options: [
+        AppOption('play', 'Continuar$code', icon: Icons.play_arrow_rounded),
+        const AppOption('details', 'Ver detalhes', icon: Icons.info_outline_rounded),
+        const AppOption('remove', 'Remover da lista', icon: Icons.delete_outline_rounded, danger: true),
+      ],
     );
     if (!mounted) return;
+    if (pick == 'play') _resume();
     if (pick == 'details') _details();
     if (pick == 'remove') WatchHistory.instance.remove(t.metaId);
   }
@@ -176,15 +220,9 @@ class _ContinueCardState extends State<_ContinueCard> {
     final t = e.target;
     final posterHeight = posterHeightOf(context);
     final posterWidth = posterHeight * 2 / 3;
-    final remaining = e.durationMs - e.positionMs;
-    final left = Duration(milliseconds: remaining < 0 ? 0 : remaining);
-    final subtitle = [
-      if (t.season != null && t.episode != null) 'T${t.season}E${t.episode}',
-      if (e.durationMs > 0)
-        'faltam ${_formatLeft(left)}'
-      else
-        'parou em ${_formatLeft(Duration(milliseconds: e.positionMs))}',
-    ].join('  ·  ');
+    final subtitle = _subtitle;
+
+    if (isCompact(context)) return _wide(theme, e, subtitle);
 
     return Pressable(
       onHighlight: (v) => setState(() => _hover = v),
@@ -204,13 +242,7 @@ class _ContinueCardState extends State<_ContinueCard> {
                 foregroundDecoration: tvRing(_hover, 16),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(16),
-                  boxShadow: softShadow([
-                    BoxShadow(
-                      color: (_hover ? accent : Colors.black).withValues(alpha: _hover ? 0.35 : 0.3),
-                      blurRadius: _hover ? 24 : 10,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]),
+                  boxShadow: glow(_hover, accent),
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(16),
@@ -304,6 +336,79 @@ class _ContinueCardState extends State<_ContinueCard> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _wide(ThemeData theme, WatchEntry e, String subtitle) {
+    final t = e.target;
+    return SizedBox(
+      width: _wideWidth,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Pressable(
+            onLongPress: _menu,
+            onTap: _resume,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: SizedBox(
+                height: _wideHeight,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    NetImage(url: t.background ?? t.poster),
+                    const ColoredBox(color: Color(0x33000000)),
+                    const Center(
+                      child: CircleAvatar(
+                        radius: 22,
+                        backgroundColor: Color(0x990B0C10),
+                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.bottomCenter,
+                      child: LinearProgressIndicator(
+                        value: e.progress,
+                        minHeight: 4,
+                        color: accent,
+                        backgroundColor: Colors.white24,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Opções',
+                onPressed: _menu,
+                icon: const Icon(Icons.more_vert_rounded, size: 20, color: Colors.white70),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

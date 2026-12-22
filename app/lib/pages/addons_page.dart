@@ -1,8 +1,13 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/addons.dart' as api;
 import '../util/device.dart';
 import '../widgets/common.dart';
+import '../widgets/panel.dart';
+import '../widgets/side_nav.dart' show accent;
+
+part 'addons_mobile.dart';
 
 /// Instalar, ordenar e remover addons.
 class AddonsPage extends StatefulWidget {
@@ -83,10 +88,103 @@ class _AddonsPageState extends State<AddonsPage> {
     }
   }
 
-  Future<void> _remove(api.AddonInfo addon) async {
-    final confirmed = await showDialog<bool>(
+  /// Celular: soltou o addon em outro lugar da lista. Mostra já a nova ordem;
+  /// se não salvar, volta a que estava.
+  Future<void> _reorder(int from, int to) async {
+    final before = _addons;
+    if (before == null || from == to || _busy) return;
+    final addon = before[from];
+    setState(() {
+      _busy = true;
+      _addons = [...before]
+        ..removeAt(from)
+        ..insert(to, addon);
+    });
+    try {
+      final list = await api.moveAddon(id: addon.id, delta: to - from);
+      if (mounted) setState(() => _addons = list);
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _addons = before);
+        showFailureToast(context, 'Falha ao mudar a ordem', e);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Celular: painel com o endereço do addon. Se a instalação falhar, o que foi
+  /// digitado continua lá na próxima vez.
+  Future<void> _askUrl() async {
+    final ok = await showPanel<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppPanel(
+        title: const Text('Adicionar addon'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Cole o endereço do addon. São os mesmos usados no Stremio.'),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              autocorrect: false,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                hintText: 'https://…/manifest.json',
+                suffixIcon: IconButton(
+                  tooltip: 'Colar',
+                  onPressed: () async {
+                    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+                    if (text != null && text.isNotEmpty) _controller.text = text;
+                  },
+                  icon: const Icon(Icons.content_paste_rounded),
+                ),
+              ),
+              onSubmitted: (_) => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Instalar')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) await _install();
+  }
+
+  /// Celular: detalhes e ações de um addon.
+  Future<void> _openAddon(api.AddonInfo addon, int index) async {
+    final last = (_addons?.length ?? 1) - 1;
+    final action = await showOptions<String>(
+      context,
+      title: addon.name,
+      header: _AddonSheetHeader(addon),
+      options: [
+        if (index > 0) const AppOption('first', 'Consultar primeiro', icon: Icons.vertical_align_top_rounded),
+        if (index < last)
+          const AppOption('last', 'Consultar por último', icon: Icons.vertical_align_bottom_rounded),
+        const AppOption('remove', 'Remover', icon: Icons.delete_outline_rounded, danger: true),
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'first':
+        await _reorder(index, 0);
+      case 'last':
+        await _reorder(index, last);
+      case 'remove':
+        await _remove(addon);
+    }
+  }
+
+  Future<void> _remove(api.AddonInfo addon) async {
+    final confirmed = await showPanel<bool>(
+      context: context,
+      builder: (context) => AppPanel(
         icon: const Icon(Icons.delete_outline_rounded),
         title: Text('Remover ${addon.name}?'),
         content: Text(
@@ -113,6 +211,7 @@ class _AddonsPageState extends State<AddonsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (isCompact(context)) return _MobileAddons(this);
     final addons = _addons;
     return Scaffold(
       body: PageBody(
@@ -211,7 +310,6 @@ class _AddonCard extends StatelessWidget {
     final colors = theme.colorScheme;
     // Só o domínio: a URL completa pode conter configurações pessoais (chaves).
     final host = Uri.tryParse(addon.manifestUrl)?.host ?? '';
-    final compact = isCompact(context);
     final move = [
       IconButton(
         tooltip: 'Subir (consultado antes)',
@@ -325,11 +423,11 @@ class _AddonCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (!compact) ...[const SizedBox(width: 8), Column(children: move), remove],
+                const SizedBox(width: 8),
+                Column(children: move),
+                remove,
               ],
             ),
-            // Celular em pé: as ações ficam numa linha embaixo.
-            if (compact) Row(mainAxisAlignment: MainAxisAlignment.end, children: [...move, remove]),
           ],
         ),
       ),

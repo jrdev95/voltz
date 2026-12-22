@@ -37,15 +37,26 @@ if (-not (Test-Path (Join-Path $app 'android\key.properties'))) {
 if ($Instalar) {
     $adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
     if (-not (Test-Path $adb)) { $adb = 'adb' }
-    # Todos os processadores que o aparelho aceita, do preferido ao último.
-    # Muitas TVs são de 32 bits, e emuladores x86 podem rodar ARM por tradução.
-    $abis = (& $adb shell getprop ro.product.cpu.abilist | Out-String).Trim() -split ','
-    if (-not $abis[0]) { throw 'Nenhum aparelho conectado, ou mais de um (confira com: adb devices).' }
-    $apk = $abis | ForEach-Object { Join-Path $dist "Voltz-$version-android-$_.apk" } |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $apk) {
-        throw "Este aparelho só aceita: $($abis -join ', '). No emulador, crie um com imagem x86_64 ou ARM."
+    # Todos os conectados (celular, emulador, TV): cada um com o APK dele.
+    $devices = @(& $adb devices | Where-Object { $_ -match "\tdevice\s*$" } | ForEach-Object { ($_ -split "\t")[0] })
+    if ($devices.Count -eq 0) { throw 'Nenhum aparelho conectado (confira com: adb devices).' }
+    $failed = @()
+    foreach ($d in $devices) {
+        $model = (& $adb -s $d shell getprop ro.product.model | Out-String).Trim()
+        # Os processadores que o aparelho aceita, do preferido ao último. Muitas
+        # TVs são de 32 bits, e emuladores x86 podem rodar ARM por tradução.
+        $abis = (& $adb -s $d shell getprop ro.product.cpu.abilist | Out-String).Trim() -split ','
+        $apk = $abis | ForEach-Object { Join-Path $dist "Voltz-$version-android-$_.apk" } |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $apk) {
+            Write-Warning "$model só aceita: $($abis -join ', '). No emulador, crie um com imagem x86_64 ou ARM."
+            $failed += $model
+            continue
+        }
+        Write-Host "Instalando $(Split-Path $apk -Leaf) em $model ($d)"
+        # Um aparelho com problema não impede os outros.
+        & $adb -s $d install -r $apk
+        if ($LASTEXITCODE -ne 0) { $failed += $model }
     }
-    Write-Host "Instalando $(Split-Path $apk -Leaf)"
-    Run $adb @('install', '-r', $apk)
+    if ($failed.Count -gt 0) { throw "Não instalou em: $($failed -join ', ')" }
 }

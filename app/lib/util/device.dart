@@ -10,6 +10,12 @@ abstract final class Device {
   /// Android TV / TV box: sem toque, navegação pelo controle remoto.
   static bool isTv = false;
 
+  /// Celular ou tablet: a tela é o controle.
+  static bool get isPhone => isAndroid && !isTv;
+
+  /// Para os textos: "neste aparelho" ou "neste PC".
+  static String get here => isAndroid ? 'neste aparelho' : 'neste PC';
+
   /// Pasta particular do app no Android (o core guarda tudo nela).
   static String? filesDir;
 
@@ -22,6 +28,9 @@ abstract final class Device {
     isTv = info?['isTv'] == true;
     filesDir = info?['filesDir'] as String?;
   }
+
+  /// Player aberto: sempre deitado, virando de lado junto com o celular.
+  static Future<void> setLandscape(bool on) => _channel.invokeMethod('landscape', on);
 }
 
 /// Tela estreita (celular em pé): menu embaixo e margens menores.

@@ -1,13 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/settings.dart' as settings;
+import '../util/device.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
+import '../widgets/panel.dart';
 import '../widgets/side_nav.dart' show accent;
 
-/// Painel: como as reproduções estão indo neste PC — quanto demora para
+/// Painel: como as reproduções estão indo neste aparelho — quanto demora para
 /// começar, se trava, velocidade e pares — e a lista das últimas sessões.
-/// Tudo medido aqui; nada sai do computador.
+/// Tudo medido aqui; nada sai dele.
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
 
@@ -25,9 +27,9 @@ class _DashboardPageState extends State<DashboardPage> {
   });
 
   Future<void> _clear() async {
-    final ok = await showDialog<bool>(
+    final ok = await showPanel<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AppPanel(
         title: const Text('Apagar o registro de sessões?'),
         content: const Text(
           'O Painel volta a ficar vazio. O histórico que dá nota às fontes e o '
@@ -57,7 +59,7 @@ class _DashboardPageState extends State<DashboardPage> {
             title: 'Painel',
             subtitle: s.sessions == 0
                 ? 'As estatísticas aparecem depois que você assistir algo'
-                : 'Últimas ${s.sessions} reproduções neste PC',
+                : 'Últimas ${s.sessions} reproduções ${Device.here}',
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -99,7 +101,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   _Stat(
                     icon: Icons.pause_circle_outline_rounded,
                     label: 'Tempo travado',
-                    value: s.stallRatio < 0 ? '—' : '${(s.stallRatio * 100).toStringAsFixed(1)}%',
+                    value: s.stallRatio < 0 ? '—' : '${_num(s.stallRatio * 100)}%',
                     hint: s.stallRatio < 0 ? 'assista mais para medir' : 'do tempo assistido',
                     good: s.stallRatio >= 0 && s.stallRatio < 0.01,
                   ),
@@ -122,6 +124,25 @@ class _DashboardPageState extends State<DashboardPage> {
                     hint: 'somando as sessões',
                   ),
                 ];
+                // Celular em pé: dois a dois, com a mesma altura em cada par.
+                if (isCompact(context)) {
+                  return Column(
+                    spacing: 12,
+                    children: [
+                      for (var i = 0; i < cards.length; i += 2)
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: 12,
+                            children: [
+                              Expanded(child: cards[i]),
+                              Expanded(child: cards[i + 1]),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                }
                 return Wrap(
                   spacing: 14,
                   runSpacing: 14,
@@ -133,7 +154,11 @@ class _DashboardPageState extends State<DashboardPage> {
             SectionCard(
               icon: Icons.history_rounded,
               title: 'Últimas sessões',
-              subtitle: 'Passe o mouse para ver detalhes.',
+              subtitle: Device.isTv
+                  ? null
+                  : Device.isPhone
+                  ? 'Toque em uma para ver detalhes.'
+                  : 'Passe o mouse para ver detalhes.',
               child: Column(children: [for (final e in _sessions.take(60)) _SessionRow(entry: e)]),
             ),
           ],
@@ -168,6 +193,31 @@ class _Stat extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final color = good == true ? const Color(0xFF3DDC84) : accent;
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final number = Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800));
+    final about = Text(hint, style: theme.textTheme.bodySmall?.copyWith(color: muted));
+    if (isCompact(context)) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color, size: 22),
+            const SizedBox(height: 12),
+            // Número comprido encolhe em vez de quebrar a linha.
+            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: number),
+            const SizedBox(height: 4),
+            Text(label, style: theme.textTheme.labelLarge),
+            const SizedBox(height: 4),
+            about,
+          ],
+        ),
+      );
+    }
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -191,16 +241,10 @@ class _Stat extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  label,
-                  style: theme.textTheme.labelLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
+                Text(label, style: theme.textTheme.labelLarge?.copyWith(color: muted)),
                 const SizedBox(height: 2),
-                Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800)),
-                Text(
-                  hint,
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
+                number,
+                about,
               ],
             ),
           ),
@@ -243,6 +287,8 @@ class _SessionRow extends StatelessWidget {
         : const Color(0xFFFFB74D);
     return Tooltip(
       message: tip,
+      triggerMode: Device.isPhone ? TooltipTriggerMode.tap : null,
+      showDuration: Device.isPhone ? const Duration(seconds: 6) : null,
       waitDuration: const Duration(milliseconds: 400),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart' show DeviceOrientation, SystemChrome, SystemUiMode;
+import 'package:flutter/services.dart' show SystemChrome, SystemUiMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart' show Media, NativePlayer, Player;
 import 'package:media_kit_video/media_kit_video.dart';
@@ -176,7 +176,8 @@ class _PlayerPageState extends State<PlayerPage> {
     try {
       final status = await engine.streamStatus(hash: hash);
       if (!mounted) return;
-      setState(() => _status = status);
+      // Com o vídeo na tela, só os controles usam estes números.
+      _videoShown ? _status = status : setState(() => _status = status);
       _hud.status = status;
       if (status.state == 'connecting') {
         // Até 40%: achar pares e receber a lista de arquivos do torrent.
@@ -586,17 +587,12 @@ abstract final class _MobileScreen {
   static void enter() {
     if (!Device.isAndroid || _open++ > 0) return;
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    if (!Device.isTv) {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-    }
+    if (Device.isPhone) Device.setLandscape(true);
   }
 
   static void leave() {
     if (!Device.isAndroid || --_open > 0) return;
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    if (!Device.isTv) SystemChrome.setPreferredOrientations([]);
+    if (Device.isPhone) Device.setLandscape(false);
   }
 }

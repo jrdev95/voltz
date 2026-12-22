@@ -1,42 +1,34 @@
-import 'dart:ui' show ImageFilter;
-
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'device.dart';
 
-// O processador gráfico de uma TV é bem mais fraco que o de um celular. Aqui
-// ficam os atalhos do "modo leve": na TV, o que custa caro por quadro
-// (desfoque, sombra borrada) sai; nos outros aparelhos nada muda.
+// Quando qualquer coisa se move, o Flutter redesenha a janela inteira. Por isso
+// o que custa caro por quadro (desfoque do fundo, dezenas de sombras borradas)
+// fica fora de todas as telas, e não só da TV.
 
-/// Sombras: nenhuma na TV (sobre o fundo escuro quase não aparecem).
-List<BoxShadow>? softShadow(List<BoxShadow> shadows) => Device.isTv ? null : shadows;
+/// Sombra colorida do item em destaque: no máximo uma na tela. Nenhuma na TV,
+/// que já usa o contorno.
+List<BoxShadow>? glow(bool active, Color color) => Device.isTv || !active
+    ? null
+    : [BoxShadow(color: color.withValues(alpha: 0.35), blurRadius: 24, offset: const Offset(0, 6))];
 
-/// Vidro fosco. Na TV, um fundo quase sólido no lugar do desfoque, que
-/// refaria a conta da tela inteira a cada quadro (ainda pior sobre vídeo).
-class Frosted extends StatelessWidget {
-  const Frosted({super.key, required this.sigma, required this.radius, required this.child});
+/// Fundo dos painéis: escuro, quase sólido. Já foi vidro fosco, mas o desfoque
+/// refazia a conta a cada quadro (sobre vídeo, o tempo todo).
+class PanelSurface extends StatelessWidget {
+  const PanelSurface({super.key, required this.radius, required this.child});
 
-  final double sigma;
   final double radius;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    if (Device.isTv) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xD9101117),
-          borderRadius: BorderRadius.circular(radius),
-        ),
-        child: child,
-      );
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: child,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0xF0141519),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
+      child: child,
     );
   }
 }

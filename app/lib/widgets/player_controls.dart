@@ -17,6 +17,8 @@ import 'common.dart';
 import 'pressable.dart';
 import 'side_nav.dart' show accent;
 
+part 'player_touch.dart';
+
 /// Estado que a página do player compartilha com os controles. Os controles
 /// também aparecem na tela cheia (outra rota), então leem daqui em vez de
 /// depender de rebuild da página.
@@ -137,6 +139,7 @@ class _PlayerControlsState extends State<PlayerControls> {
 
   // Animação de toque no centro (play/pause/±10).
   IconData? _feedback;
+  double _feedbackSide = 0; // celular: -1 esquerda, 1 direita
   int _feedbackId = 0;
 
   /// Atraso da legenda (ms): positivo = legenda aparece depois. Começa em 0
@@ -213,10 +216,9 @@ class _PlayerControlsState extends State<PlayerControls> {
     if (mounted) setState(() {});
   }
 
-  /// Posição e buffer chegam dezenas de vezes por segundo. Na TV, só redesenha
+  /// Posição e buffer chegam dezenas de vezes por segundo. Só redesenha
   /// com os controles à vista, e no máximo duas vezes por segundo.
   void _onTime(Duration before, Duration now, VoidCallback apply) {
-    if (!Device.isTv) return setState(apply);
     apply();
     final shown = _visible || !_playing || _panel != null;
     if (shown && before.inMilliseconds ~/ 500 != now.inMilliseconds ~/ 500) setState(() {});
@@ -234,14 +236,16 @@ class _PlayerControlsState extends State<PlayerControls> {
     });
   }
 
-  void _flash(IconData icon) => setState(() {
+  void _flash(IconData icon, {double side = 0}) => setState(() {
     _feedback = icon;
+    _feedbackSide = side;
     _feedbackId++;
   });
 
   void _togglePlay() {
     _p.playOrPause();
-    _flash(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded);
+    // No celular o botão do meio já mostra o que aconteceu.
+    if (!Device.isPhone) _flash(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded);
     _wake();
   }
 
@@ -249,9 +253,16 @@ class _PlayerControlsState extends State<PlayerControls> {
     var target = _position + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
     if (_duration > Duration.zero && target > _duration) target = _duration;
+    _seekTo(target);
+    _flash(
+      seconds < 0 ? Icons.replay_10_rounded : Icons.forward_10_rounded,
+      side: Device.isPhone ? seconds.sign * 0.7 : 0,
+    );
+  }
+
+  void _seekTo(Duration target) {
     widget.hud.metrics?.onSeekRequested(target);
     _p.seek(target);
-    _flash(seconds < 0 ? Icons.replay_10_rounded : Icons.forward_10_rounded);
     _wake();
   }
 
@@ -473,7 +484,12 @@ class _PlayerControlsState extends State<PlayerControls> {
   @override
   Widget build(BuildContext context) {
     final hud = widget.hud;
-    final show = _visible || !_playing || _panel != null;
+    final phone = Device.isPhone;
+    final counting = _countdown != null && hud.next != null;
+    // No celular, o painel e o cartão do próximo episódio usam a tela sozinhos.
+    final show = phone
+        ? _panel == null && (!_playing || _visible && !counting)
+        : _visible || !_playing || _panel != null;
     final remaining = _duration > _position ? _duration - _position : Duration.zero;
     final safe = MediaQuery.paddingOf(context);
     return PopScope(
@@ -526,152 +542,165 @@ class _PlayerControlsState extends State<PlayerControls> {
                 },
               ),
               if (_buffering && _playing)
-                const Center(
+                Center(
                   child: SizedBox.square(
-                    dimension: 56,
-                    child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white70),
+                    // No celular vira um anel em volta do botão do meio.
+                    dimension: phone ? 88 : 56,
+                    child: const CircularProgressIndicator(strokeWidth: 3, color: Colors.white70),
                   ),
                 ),
-              Center(
+              Align(
+                alignment: Alignment(_feedbackSide, 0),
                 child: _Feedback(key: ValueKey(_feedbackId), icon: _feedback),
               ),
-              // Faixa de cima: voltar, título e números do motor.
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: _Fade(
-                  visible: show,
-                  child: _TopBar(
-                    title: widget.title,
-                    subtitle: widget.subtitle,
-                    status: hud.status,
-                    metrics: [?hud.metrics?.summary, ?hud.decoder].join('  ·  '),
-                    onBack: widget.onBack,
+              if (phone)
+                Positioned.fill(
+                  child: _Fade(visible: show, child: _phoneChrome(context, remaining)),
+                )
+              else ...[
+                // Faixa de cima: voltar, título e números do motor.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: _Fade(
+                    visible: show,
+                    child: _TopBar(
+                      title: widget.title,
+                      subtitle: widget.subtitle,
+                      status: hud.status,
+                      metrics: [?hud.metrics?.summary, ?hud.decoder].join('  ·  '),
+                      onBack: widget.onBack,
+                    ),
                   ),
                 ),
-              ),
-              // Faixa de baixo: tempo e botões.
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _Fade(
-                  visible: show,
-                  child: Container(
-                    padding: isCompact(context)
-                        ? const EdgeInsets.fromLTRB(12, 70, 12, 12)
-                        : EdgeInsets.fromLTRB(28 + safe.left, 70, 28 + safe.right, 18),
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0x00000000), Color(0xB3000000), Color(0xE6000000)],
-                        stops: [0, 0.55, 1],
+                // Faixa de baixo: tempo e botões.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _Fade(
+                    visible: show,
+                    child: Container(
+                      padding: isCompact(context)
+                          ? const EdgeInsets.fromLTRB(12, 70, 12, 12)
+                          : EdgeInsets.fromLTRB(28 + safe.left, 70, 28 + safe.right, 18),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x00000000), Color(0xB3000000), Color(0xE6000000)],
+                          stops: [0, 0.55, 1],
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              _TimeText(formatClock(_position)),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: _SeekBar(
+                                  position: _position,
+                                  duration: _duration,
+                                  buffer: _buffer,
+                                  selected: Device.isTv && _focus.hasPrimaryFocus,
+                                  onSeek: (d) {
+                                    widget.hud.metrics?.onSeekRequested(d);
+                                    _p.seek(d);
+                                    _wake();
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              _TimeText('-${formatClock(remaining)}'),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              _RoundButton(
+                                icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                tooltip: _playing ? 'Pausar (espaço)' : 'Tocar (espaço)',
+                                onPressed: _togglePlay,
+                                focusNode: _playFocus,
+                                size: 52,
+                                filled: true,
+                              ),
+                              const SizedBox(width: 6),
+                              _RoundButton(
+                                icon: Icons.replay_10_rounded,
+                                tooltip: 'Voltar 10 s (←)',
+                                onPressed: () => _seekBy(-10),
+                              ),
+                              _RoundButton(
+                                icon: Icons.forward_10_rounded,
+                                tooltip: 'Avançar 10 s (→)',
+                                onPressed: () => _seekBy(10),
+                              ),
+                              if (hud.next != null)
+                                _RoundButton(
+                                  icon: Icons.skip_next_rounded,
+                                  tooltip: 'Próximo episódio: ${hud.next!.code} (N)',
+                                  onPressed: _playNext,
+                                  busy: hud.nextLoading,
+                                ),
+                              // No Android, o volume é o do aparelho e o vídeo já
+                              // ocupa a tela toda.
+                              if (!Device.isAndroid) const SizedBox(width: 4),
+                              if (!Device.isAndroid)
+                                _VolumeControl(
+                                  volume: _volume,
+                                  onChanged: _setVolume,
+                                  onToggleMute: _toggleMute,
+                                ),
+                              const Spacer(),
+                              _RoundButton(
+                                icon: Icons.graphic_eq_rounded,
+                                tooltip: 'Áudio',
+                                onPressed: () => _openPanel(_Panel.audio),
+                                active: _panel == _Panel.audio,
+                              ),
+                              _RoundButton(
+                                icon: Icons.subtitles_rounded,
+                                tooltip: 'Legendas',
+                                onPressed: () => _openPanel(_Panel.subtitles),
+                                active: _panel == _Panel.subtitles || _panel == _Panel.style,
+                              ),
+                              _RoundButton(
+                                icon: Icons.aspect_ratio_rounded,
+                                tooltip: 'Aspecto da tela',
+                                onPressed: () => _openPanel(_Panel.screen),
+                                active: _panel == _Panel.screen,
+                              ),
+                              if (!Device.isAndroid)
+                                _RoundButton(
+                                  icon: widget.videoState.isFullscreen()
+                                      ? Icons.fullscreen_exit_rounded
+                                      : Icons.fullscreen_rounded,
+                                  tooltip: 'Tela cheia (F)',
+                                  onPressed: _toggleFullscreen,
+                                ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          children: [
-                            _TimeText(formatClock(_position)),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: _SeekBar(
-                                position: _position,
-                                duration: _duration,
-                                buffer: _buffer,
-                                selected: Device.isTv && _focus.hasPrimaryFocus,
-                                onSeek: (d) {
-                                  widget.hud.metrics?.onSeekRequested(d);
-                                  _p.seek(d);
-                                  _wake();
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            _TimeText('-${formatClock(remaining)}'),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            _RoundButton(
-                              icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              tooltip: _playing ? 'Pausar (espaço)' : 'Tocar (espaço)',
-                              onPressed: _togglePlay,
-                              focusNode: _playFocus,
-                              size: 52,
-                              filled: true,
-                            ),
-                            const SizedBox(width: 6),
-                            _RoundButton(
-                              icon: Icons.replay_10_rounded,
-                              tooltip: 'Voltar 10 s (←)',
-                              onPressed: () => _seekBy(-10),
-                            ),
-                            _RoundButton(
-                              icon: Icons.forward_10_rounded,
-                              tooltip: 'Avançar 10 s (→)',
-                              onPressed: () => _seekBy(10),
-                            ),
-                            if (hud.next != null)
-                              _RoundButton(
-                                icon: Icons.skip_next_rounded,
-                                tooltip: 'Próximo episódio: ${hud.next!.code} (N)',
-                                onPressed: _playNext,
-                                busy: hud.nextLoading,
-                              ),
-                            // No Android, o volume é o do aparelho e o vídeo já
-                            // ocupa a tela toda.
-                            if (!Device.isAndroid) const SizedBox(width: 4),
-                            if (!Device.isAndroid)
-                              _VolumeControl(
-                                volume: _volume,
-                                onChanged: _setVolume,
-                                onToggleMute: _toggleMute,
-                              ),
-                            const Spacer(),
-                            _RoundButton(
-                              icon: Icons.graphic_eq_rounded,
-                              tooltip: 'Áudio',
-                              onPressed: () => _openPanel(_Panel.audio),
-                              active: _panel == _Panel.audio,
-                            ),
-                            _RoundButton(
-                              icon: Icons.subtitles_rounded,
-                              tooltip: 'Legendas',
-                              onPressed: () => _openPanel(_Panel.subtitles),
-                              active: _panel == _Panel.subtitles || _panel == _Panel.style,
-                            ),
-                            _RoundButton(
-                              icon: Icons.aspect_ratio_rounded,
-                              tooltip: 'Aspecto da tela',
-                              onPressed: () => _openPanel(_Panel.screen),
-                              active: _panel == _Panel.screen,
-                            ),
-                            if (!Device.isAndroid)
-                              _RoundButton(
-                                icon: widget.videoState.isFullscreen()
-                                    ? Icons.fullscreen_exit_rounded
-                                    : Icons.fullscreen_rounded,
-                                tooltip: 'Tela cheia (F)',
-                                onPressed: _toggleFullscreen,
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
                   ),
                 ),
-              ),
+              ],
               // Painel lateral.
               Positioned(
-                bottom: 118,
-                right: 20,
+                top: phone ? 12 : null,
+                bottom: phone ? 12 + safe.bottom : 118,
+                right: phone ? 12 + safe.right : 20,
                 child: AnimatedSlide(
-                  offset: _panel == null ? const Offset(0, 0.06) : Offset.zero,
+                  offset: _panel != null
+                      ? Offset.zero
+                      : phone
+                      ? const Offset(0.06, 0)
+                      : const Offset(0, 0.06),
                   duration: Motion.medium,
                   curve: Motion.curve,
                   child: AnimatedOpacity(
@@ -700,10 +729,15 @@ class _PlayerControlsState extends State<PlayerControls> {
                 ),
               ),
               // Cartão do próximo episódio.
-              if (_countdown != null && hud.next != null)
+              // (No celular pausado, dá lugar aos botões; a contagem também espera.)
+              if (counting && !(phone && show))
                 Positioned(
-                  right: 28,
-                  bottom: show ? 150 : 40,
+                  right: 28 + (phone ? safe.right : 0),
+                  bottom: phone
+                      ? 24 + safe.bottom
+                      : show
+                      ? 150
+                      : 40,
                   child: _NextCard(
                     next: hud.next!,
                     countdown: _countdown!,
@@ -717,7 +751,13 @@ class _PlayerControlsState extends State<PlayerControls> {
               if (hud.nextError != null)
                 Positioned(
                   right: 28,
-                  bottom: show ? 150 : 40,
+                  // No celular, em cima: embaixo ficam os botões.
+                  top: phone ? 76 + safe.top : null,
+                  bottom: phone
+                      ? null
+                      : show
+                      ? 150
+                      : 40,
                   child: _Glass(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
@@ -729,6 +769,114 @@ class _PlayerControlsState extends State<PlayerControls> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Celular: título em cima, tocar e pular no meio da tela, tempo e atalhos
+  /// embaixo. Só os botões pegam o toque; no resto da tela, um toque
+  /// esconde tudo e dois pulam 10 s.
+  Widget _phoneChrome(BuildContext context, Duration remaining) {
+    final hud = widget.hud;
+    final safe = MediaQuery.paddingOf(context);
+    final side = EdgeInsets.only(left: 20 + safe.left, right: 20 + safe.right);
+    final roomy = !isCompact(context);
+    Widget action(IconData icon, String label, VoidCallback onTap, {bool busy = false}) =>
+        _TouchAction(icon: icon, label: label, onTap: onTap, busy: busy, showLabel: roomy);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xB3000000), Color(0x59000000), Color(0x59000000), Color(0xD9000000)],
+                stops: [0, 0.3, 0.6, 1],
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          child: _TopBar(
+            title: widget.title,
+            subtitle: widget.subtitle,
+            status: hud.status,
+            metrics: null,
+            onBack: widget.onBack,
+            padding: side.copyWith(left: 8 + safe.left, top: 8 + safe.top),
+          ),
+        ),
+        Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 40,
+            children: [
+              _RoundButton(
+                icon: Icons.replay_10_rounded,
+                tooltip: 'Voltar 10 s',
+                size: 60,
+                onPressed: () => _seekBy(-10),
+              ),
+              _RoundButton(
+                icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                tooltip: _playing ? 'Pausar' : 'Tocar',
+                size: 72,
+                filled: true,
+                focusNode: _playFocus,
+                onPressed: _togglePlay,
+              ),
+              _RoundButton(
+                icon: Icons.forward_10_rounded,
+                tooltip: 'Avançar 10 s',
+                size: 60,
+                onPressed: () => _seekBy(10),
+              ),
+            ],
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Padding(
+            padding: side.copyWith(bottom: 8 + safe.bottom),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  spacing: 16,
+                  children: [
+                    _TimeText(formatClock(_position)),
+                    Expanded(
+                      child: _SeekBar(
+                        position: _position,
+                        duration: _duration,
+                        buffer: _buffer,
+                        onSeek: _seekTo,
+                      ),
+                    ),
+                    _TimeText('-${formatClock(remaining)}'),
+                  ],
+                ),
+                Row(
+                  children: [
+                    action(Icons.graphic_eq_rounded, 'Áudio', () => _openPanel(_Panel.audio)),
+                    action(Icons.subtitles_rounded, 'Legendas', () => _openPanel(_Panel.subtitles)),
+                    action(Icons.aspect_ratio_rounded, 'Tela', () => _openPanel(_Panel.screen)),
+                    const Spacer(),
+                    if (hud.next != null)
+                      action(Icons.skip_next_rounded, 'Próximo episódio', _playNext, busy: hud.nextLoading),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -790,7 +938,11 @@ class _TopBar extends StatelessWidget {
     required this.status,
     required this.metrics,
     required this.onBack,
+    this.padding,
   });
+
+  /// Celular: margens próprias e sem degradê (a tela toda já escurece).
+  final EdgeInsets? padding;
 
   final String title;
   final String? subtitle;
@@ -801,14 +953,16 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 60),
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xCC000000), Color(0x00000000)],
-        ),
-      ),
+      padding: padding ?? const EdgeInsets.fromLTRB(20, 18, 20, 60),
+      decoration: padding != null
+          ? null
+          : const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xCC000000), Color(0x00000000)],
+              ),
+            ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -894,18 +1048,7 @@ class _Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Frosted(
-      radius: radius,
-      sigma: 20,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xB3121319),
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-        child: child,
-      ),
-    );
+    return PanelSurface(radius: radius, child: child);
   }
 }
 
@@ -1059,6 +1202,8 @@ class _SeekBarState extends State<_SeekBar> {
   double? _hoverX;
   double? _dragValue; // 0..1 enquanto arrasta
 
+  static final double _height = Device.isPhone ? 44 : 28;
+
   double _fraction(Duration d) {
     final total = widget.duration.inMilliseconds;
     return total <= 0 ? 0 : (d.inMilliseconds / total).clamp(0.0, 1.0);
@@ -1096,7 +1241,8 @@ class _SeekBarState extends State<_SeekBar> {
               if (v != null) widget.onSeek(_at(v));
             },
             child: SizedBox(
-              height: 28,
+              // Alvo maior para o dedo.
+              height: _height,
               child: Stack(
                 clipBehavior: Clip.none,
                 alignment: Alignment.centerLeft,
@@ -1125,7 +1271,8 @@ class _SeekBarState extends State<_SeekBar> {
                   Positioned(
                     left: w * played - 8,
                     child: AnimatedScale(
-                      scale: active ? 1 : 0,
+                      // Sem mouse não há "passar por cima": a bolinha fica à vista.
+                      scale: active ? 1 : (Device.isPhone ? 0.75 : 0),
                       duration: Motion.fast,
                       child: Container(
                         width: 16,
@@ -1141,7 +1288,7 @@ class _SeekBarState extends State<_SeekBar> {
                   if (_hoverX != null && widget.duration > Duration.zero)
                     Positioned(
                       left: (_hoverX! - 34).clamp(0.0, (w - 68).clamp(0.0, double.infinity)),
-                      bottom: 26,
+                      bottom: _height - 2,
                       child: Container(
                         width: 68,
                         padding: const EdgeInsets.symmetric(vertical: 5),
@@ -1255,13 +1402,12 @@ class _SidePanel extends StatelessWidget {
       _Panel.style: 'Estilo',
       _Panel.screen: 'Tela',
     };
-    // Do tamanho do conteúdo, até ~60% da altura da tela (aí rola).
+    // Do tamanho do conteúdo, até ~60% da altura da tela (aí rola). No celular
+    // deitado a tela é baixa: usa a altura toda.
     return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxWidth: 330,
-        minWidth: 330,
-        maxHeight: MediaQuery.sizeOf(context).height * 0.6,
-      ),
+      constraints: Device.isPhone
+          ? const BoxConstraints.tightFor(width: 360)
+          : BoxConstraints(maxWidth: 330, minWidth: 330, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
       child: _Glass(
         radius: 20,
         child: Column(
@@ -1393,7 +1539,7 @@ class _Tab extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: Motion.fast,
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        padding: EdgeInsets.symmetric(vertical: Device.isPhone ? 14 : 9),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
           color: selected ? Colors.white.withValues(alpha: 0.12) : Colors.transparent,
@@ -1440,7 +1586,7 @@ class _OptionList extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             onTap: o.onTap,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: Device.isPhone ? 14 : 10),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
                 color: o.selected ? accent.withValues(alpha: 0.2) : Colors.transparent,

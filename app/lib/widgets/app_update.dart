@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../src/rust/api/update.dart' as api;
 import '../util/device.dart';
 import 'common.dart';
+import 'panel.dart';
 
 const _releases = 'https://github.com/jrdev95/voltz/releases/latest';
 
@@ -24,16 +25,15 @@ Future<void> offerAppUpdate(BuildContext context) async {
 
 /// "Voltz 1.2.0 disponível": o que mudou, "Depois" e "Atualizar agora".
 Future<void> showAppUpdate(BuildContext context, api.AppUpdate update) async {
-  final go = await showDialog<bool>(
+  final go = await showPanel<bool>(
     context: context,
     builder: (context) {
       final theme = Theme.of(context);
       final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
       final mb = (update.sizeBytes.toInt() / (1 << 20)).round();
-      return AlertDialog(
+      return AppPanel(
         icon: Icon(Icons.system_update_rounded, size: 40, color: theme.colorScheme.primary),
         title: Text('Voltz ${update.version} disponível', textAlign: TextAlign.center),
-        scrollable: true,
         content: SizedBox(
           width: 440,
           child: Column(
@@ -79,7 +79,7 @@ bool get _canInstallHere =>
     Platform.isWindows && File('${File(Platform.resolvedExecutable).parent.path}\\unins000.exe').existsSync();
 
 Future<void> _run(BuildContext context) async {
-  final error = await showDialog<Object>(
+  final error = await showPanel<Object>(
     context: context,
     barrierDismissible: false,
     builder: (_) => const _Progress(),
@@ -154,7 +154,7 @@ class _ProgressState extends State<_Progress> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final percent = (_value * 100).round();
-    return AlertDialog(
+    return AppPanel(
       title: Text(_installing ? 'Instalando…' : 'Baixando a atualização… $percent%'),
       content: SizedBox(
         width: 400,

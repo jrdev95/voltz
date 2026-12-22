@@ -8,11 +8,15 @@ import '../player/video_prefs.dart';
 import '../player/watch_history.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
+import '../widgets/panel.dart';
 import '../widgets/pressable.dart';
 import '../widgets/side_nav.dart' show accent;
 import '../util/app_error.dart';
+import '../util/device.dart';
 import '../util/tv.dart';
 import 'player_page.dart';
+
+part 'detail_mobile.dart';
 
 /// Página do título: fundo em tela cheia, logo, informações e botões à
 /// esquerda; à direita, um painel com episódios (séries) ou streams.
@@ -70,6 +74,23 @@ class _DetailPageState extends State<DetailPage> {
   bool _ranking = false;
   bool _sortBest = true; // "Melhores primeiro" x "Ordem do addon"
   bool _preferPt = VideoPrefs.load().preferPtAudio; // dublado / PT-BR no topo
+
+  /// Avisa o painel de fontes do celular, que é outra rota e não se redesenha
+  /// com o `setState` desta página.
+  final _changes = ValueNotifier(0);
+  bool _sheetOpen = false;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _changes.value++;
+  }
+
+  @override
+  void dispose() {
+    _changes.dispose();
+    super.dispose();
+  }
 
   void _setPreferPt(bool v) {
     setState(() => _preferPt = v);
@@ -205,6 +226,73 @@ class _DetailPageState extends State<DetailPage> {
   void _openEpisode(api.Episode ep) {
     setState(() => _episode = ep);
     _loadStreams(ep.id);
+    if (isCompact(context)) _openSourcesSheet();
+  }
+
+  void _selectSeason(int season) => setState(() => _season = season);
+
+  /// Celular em pé: as fontes sobem num painel, com a melhor a um toque.
+  Future<void> _openSourcesSheet() async {
+    if (_sheetOpen) return;
+    _sheetOpen = true;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: const Color(0xFF15161D),
+      builder: (context) => SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.86,
+        child: ListenableBuilder(
+          listenable: _changes,
+          builder: (context, _) {
+            final best = _bestStream;
+            return Column(
+              children: [
+                Expanded(child: _streamsPanel()),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(16, 8, 16, 12 + MediaQuery.paddingOf(context).bottom),
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(52),
+                      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    onPressed: best == null ? null : () => _play(best),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 26),
+                    label: const Text('Assistir a melhor opção'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    _sheetOpen = false;
+    if (mounted && _episode != null) _closeEpisode();
+  }
+
+  /// A primeira da ordem "Melhores" (dublado primeiro, se ligado, e a nota).
+  api.StreamItem? get _bestStream {
+    final all = _bestOrder(_streams ?? const []);
+    return all.isEmpty ? null : all.first.$2;
+  }
+
+  /// Volta ao que estava em andamento, na mesma fonte.
+  void _resume(WatchEntry e) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PlayerPage(
+          title: e.playerTitle,
+          stream: e.stream,
+          backdrop: e.target.background,
+          logo: e.target.logo,
+          target: e.target,
+        ),
+      ),
+    );
   }
 
   void _closeEpisode() {
@@ -241,6 +329,8 @@ class _DetailPageState extends State<DetailPage> {
       episode: _isSeries ? ep?.episode : null,
       episodeTitle: _isSeries ? ep?.title : null,
     );
+    // Ao voltar do vídeo, a pessoa quer a página, não a lista de fontes.
+    if (_sheetOpen) Navigator.of(context).pop();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) =>
@@ -256,12 +346,8 @@ class _DetailPageState extends State<DetailPage> {
       final eps = _meta!.videos.where((v) => (v.season ?? 0) == _season).toList();
       return eps.isEmpty ? null : () => _openEpisode(eps.first);
     }
-    final groups = _streams ?? const <api.StreamGroup>[];
-    // Mesma ordem do modo "Melhores": dublado primeiro (se ligado), depois a nota.
-    final all = [for (final e in _bestOrder(groups)) e.$2];
-    if (all.isEmpty) return null;
-    final first = all.first;
-    return () => _play(first);
+    final best = _bestStream;
+    return best == null ? null : () => _play(best);
   }
 
   String get _primaryLabel {
@@ -290,6 +376,7 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (isCompact(context)) return _MobileDetail(this);
     final meta = _meta;
     final background = meta?.background ?? widget.preview?.background;
     return Scaffold(
@@ -547,7 +634,7 @@ class _DetailPageState extends State<DetailPage> {
           padding: const EdgeInsets.fromLTRB(8, 10, 12, 6),
           child: Row(
             children: [
-              if (ep != null)
+              if (ep != null && !isCompact(context))
                 IconButton(
                   tooltip: 'Voltar aos episódios',
                   onPressed: _closeEpisode,
@@ -558,7 +645,7 @@ class _DetailPageState extends State<DetailPage> {
               Expanded(
                 child: Text(
                   ep == null
-                      ? 'Streams'
+                      ? (isCompact(context) ? 'Fontes' : 'Streams')
                       : 'T${ep.season ?? 0}E${ep.episode ?? 0} · ${ep.title ?? 'Episódio ${ep.episode ?? ''}'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -620,6 +707,51 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _addonFilterButton(ThemeData theme) {
+    final box = Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _addonFilter == null
+                  ? 'Todos'
+                  : _streams!.firstWhere((g) => g.addonId == _addonFilter).addonName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          const Icon(Icons.arrow_drop_down_rounded),
+        ],
+      ),
+    );
+    if (isCompact(context)) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: () async {
+          final pick = await showOptions<String>(
+            context,
+            title: 'Fontes de qual addon?',
+            options: [
+              AppOption('', 'Todos', selected: _addonFilter == null),
+              for (final g in _streams!)
+                AppOption(
+                  g.addonId,
+                  '${g.addonName} (${g.streams.length})',
+                  selected: g.addonId == _addonFilter,
+                ),
+            ],
+          );
+          if (pick != null && mounted) setState(() => _addonFilter = pick.isEmpty ? null : pick);
+        },
+        child: box,
+      );
+    }
     // '' = todos: o menu trata `null` como "cancelou" e não avisaria a escolha.
     return PopupMenuButton<String>(
       tooltip: 'Filtrar por addon',
@@ -629,29 +761,7 @@ class _DetailPageState extends State<DetailPage> {
         for (final g in _streams!)
           PopupMenuItem(value: g.addonId, child: Text('${g.addonName} (${g.streams.length})')),
       ],
-      child: Container(
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                _addonFilter == null
-                    ? 'Todos'
-                    : _streams!.firstWhere((g) => g.addonId == _addonFilter).addonName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-              ),
-            ),
-            const Icon(Icons.arrow_drop_down_rounded),
-          ],
-        ),
-      ),
+      child: box,
     );
   }
 }
@@ -1187,7 +1297,7 @@ class _PillButton extends StatelessWidget {
   }
 }
 
-/// Painel em vidro fosco à direita.
+/// Painel à direita.
 class _SidePanel extends StatelessWidget {
   const _SidePanel({required this.child});
 
@@ -1195,18 +1305,7 @@ class _SidePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Frosted(
-      radius: 22,
-      sigma: 24,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xFF15161D).withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-        ),
-        child: child,
-      ),
-    );
+    return PanelSurface(radius: 22, child: child);
   }
 }
 
@@ -1430,7 +1529,7 @@ class _Availability extends StatelessWidget {
       if (r.seeders >= 0) '${r.trackersKnown} trackers conhecem este torrent',
       if (r.latencyMs >= 0) 'resposta mais rápida: ${r.latencyMs} ms',
       if (r.announced >= 0) 'o addon anuncia ${r.announced} seeders',
-      if (r.pastSessions > 0) 'tocado ${r.pastSessions}x neste PC',
+      if (r.pastSessions > 0) 'tocado ${r.pastSessions}x ${Device.here}',
       if (r.pastTtffMs != null)
         'começou a tocar em ${(r.pastTtffMs!.toInt() / 1000).toStringAsFixed(1)} s em média',
       if (r.pastStallRatio != null)

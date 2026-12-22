@@ -10,8 +10,12 @@ import '../util/tv.dart';
 import 'common.dart';
 import 'pressable.dart';
 import 'smooth_scroll.dart';
+import 'poster_image.dart';
 
-const double _belowPoster = 64; // título + folga do zoom
+// Título (duas linhas; no celular em pé, uma) + folga do zoom.
+double _belowPoster(BuildContext context) => isCompact(context) ? 44 : 64;
+double _gap(BuildContext context) => isCompact(context) ? 12 : 18;
+double _endInset(BuildContext context) => isCompact(context) ? 16 : 40;
 
 /// Abre a página do título a partir de um item de catálogo.
 void openDetail(BuildContext context, MetaItem item, String heroTag) {
@@ -68,7 +72,12 @@ class _CatalogRowViewState extends State<CatalogRowView> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(RowInset.of(context), 24, 40, 10),
+          padding: EdgeInsets.fromLTRB(
+            RowInset.of(context),
+            24,
+            _endInset(context),
+            isCompact(context) ? 4 : 10,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
@@ -78,14 +87,17 @@ class _CatalogRowViewState extends State<CatalogRowView> {
                   row.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                  style: (isCompact(context) ? theme.textTheme.titleMedium : theme.textTheme.headlineSmall)
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              const SizedBox(width: 10),
-              Text(
-                row.addonName,
-                style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
+              if (!isCompact(context)) ...[
+                const SizedBox(width: 10),
+                Text(
+                  row.addonName,
+                  style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
             ],
           ),
         ),
@@ -104,16 +116,16 @@ class _CatalogRowViewState extends State<CatalogRowView> {
             onEnter: (_) => setState(() => _hover = true),
             onExit: (_) => setState(() => _hover = false),
             child: SizedBox(
-              height: posterHeightOf(context) + _belowPoster,
+              height: posterHeightOf(context) + _belowPoster(context),
               child: Stack(
                 children: [
                   ListView.separated(
                     controller: _scroll,
                     scrollDirection: Axis.horizontal,
                     clipBehavior: Clip.none,
-                    padding: EdgeInsets.fromLTRB(RowInset.of(context), 8, 40, 0),
+                    padding: EdgeInsets.fromLTRB(RowInset.of(context), 8, _endInset(context), 0),
                     itemCount: row.items.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 18),
+                    separatorBuilder: (_, _) => SizedBox(width: _gap(context)),
                     itemBuilder: (context, i) {
                       final item = row.items[i];
                       return PosterCard(
@@ -186,7 +198,7 @@ class _PosterCardState extends State<PosterCard> {
     _prefetch?.cancel();
     // Mouse parado na capa: já começa a buscar a página do título.
     if (hover) {
-      _prefetch = Timer(const Duration(milliseconds: 250), () {
+      _prefetch = Timer(Duration(milliseconds: Device.isTv ? 700 : 250), () {
         prefetchMeta(kind: widget.item.kind, id: widget.item.id);
       });
     }
@@ -209,10 +221,7 @@ class _PosterCardState extends State<PosterCard> {
       'square' => height,
       _ => height * 2 / 3,
     };
-    final poster = ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: NetImage(url: item.poster),
-    );
+    final poster = PosterImage(url: item.poster, radius: 14);
     return Pressable(
       onHighlight: _setHover,
       onTap: () => openDetail(context, item, widget.heroTag),
@@ -232,27 +241,23 @@ class _PosterCardState extends State<PosterCard> {
                 foregroundDecoration: tvRing(_hover, 14),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(14),
-                  boxShadow: softShadow([
-                    BoxShadow(
-                      color: (_hover ? theme.colorScheme.primary : Colors.black).withValues(
-                        alpha: _hover ? 0.35 : 0.25,
-                      ),
-                      blurRadius: _hover ? 24 : 8,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]),
+                  boxShadow: glow(_hover, theme.colorScheme.primary),
                 ),
                 child: Device.isTv ? poster : Hero(tag: widget.heroTag, child: poster),
               ),
             ),
             const SizedBox(height: 10),
             AnimatedDefaultTextStyle(
-              duration: Motion.fast,
-              style: (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
-                color: _hover ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
-                fontWeight: _hover ? FontWeight.w600 : FontWeight.w400,
-              ),
-              child: Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+              // Animar o texto refaz a medida dele a cada quadro.
+              duration: Duration.zero,
+              style:
+                  ((isCompact(context) ? theme.textTheme.bodySmall : theme.textTheme.bodyMedium) ??
+                          const TextStyle())
+                      .copyWith(
+                        color: _hover ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
+                        fontWeight: _hover ? FontWeight.w600 : FontWeight.w400,
+                      ),
+              child: Text(item.name, maxLines: isCompact(context) ? 1 : 2, overflow: TextOverflow.ellipsis),
             ),
           ],
         ),
@@ -280,20 +285,18 @@ class SkeletonRow extends StatelessWidget {
               ? const Skeleton(width: 220, height: 22, radius: 6)
               : Text(
                   title!,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
+                  style: (isCompact(context) ? theme.textTheme.titleMedium : theme.textTheme.titleLarge)
+                      ?.copyWith(fontWeight: FontWeight.w700, color: theme.colorScheme.onSurfaceVariant),
                 ),
         ),
         SizedBox(
-          height: posterHeightOf(context) + _belowPoster,
+          height: posterHeightOf(context) + _belowPoster(context),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             physics: const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(RowInset.of(context), 0, 40, 0),
             itemCount: 10,
-            separatorBuilder: (_, _) => const SizedBox(width: 18),
+            separatorBuilder: (_, _) => SizedBox(width: _gap(context)),
             itemBuilder: (context, _) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

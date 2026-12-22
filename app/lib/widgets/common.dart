@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../util/device.dart';
-
 import '../util/app_error.dart';
+import '../util/device.dart';
+import '../util/disk_image.dart';
+import 'panel.dart';
 
 /// Durações e curvas usadas no app inteiro, para as animações combinarem.
 abstract final class Motion {
@@ -70,16 +71,15 @@ void showFailureToast(BuildContext context, String what, Object error) {
 Future<bool> showFailure(BuildContext context, String title, Object error) async {
   final e = AppError.from(error);
   var details = false;
-  final retry = await showDialog<bool>(
+  final retry = await showPanel<bool>(
     context: context,
     builder: (context) {
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
       return StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
+        builder: (context, setState) => AppPanel(
           icon: Icon(Icons.error_outline_rounded, size: 40, color: colors.error),
           title: Text(title, textAlign: TextAlign.center),
-          scrollable: true,
           content: SizedBox(
             width: 440,
             child: Column(
@@ -216,11 +216,12 @@ class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin
   }
 }
 
-/// Altura das capas nas fileiras da tela inicial. Menor no celular em pé e em
+/// Altura das capas nas fileiras da tela inicial. Menor no celular em pé e nas
 /// telas baixas (TV e celular deitado), onde a capa grande tomaria a tela.
 double posterHeightOf(BuildContext context) {
   final size = MediaQuery.sizeOf(context);
-  return size.width < 640 || size.height < 620 ? 210 : 280;
+  if (size.width < 640) return 180; // quase três capas por tela
+  return size.height < 620 ? 210 : 280;
 }
 
 /// Imagem da internet que nunca quebra a tela e aparece com um fade suave.
@@ -267,28 +268,32 @@ class NetImage extends StatelessWidget {
   }
 
   Widget _image(String u, Widget placeholder, {int? cacheWidth, int? cacheHeight}) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        placeholder,
-        Image.network(
-          u,
-          cacheWidth: cacheWidth,
-          cacheHeight: cacheHeight,
-          fit: fit,
-          alignment: alignment,
-          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-            if (wasSynchronouslyLoaded) return child;
-            return AnimatedOpacity(
+    final provider = ResizeImage.resizeIfNeeded(cacheWidth, cacheHeight, DiskImage(u));
+    return Image(
+      image: provider,
+      fit: fit,
+      alignment: alignment,
+      errorBuilder: (_, _, _) {
+        provider.evict(); // tenta de novo quando a imagem reaparecer
+        return placeholder;
+      },
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded) return SizedBox.expand(child: child);
+        // TV: sem transição, e nada pintado atrás da imagem pronta.
+        if (Device.isTv) return frame == null ? placeholder : SizedBox.expand(child: child);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            placeholder,
+            AnimatedOpacity(
               opacity: frame == null ? 0 : 1,
               duration: Motion.medium,
               curve: Motion.curve,
               child: child,
-            );
-          },
-        ),
-      ],
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -329,58 +334,79 @@ class PageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    // Celular em pé: a ação desce para baixo do título.
-    final compact = isCompact(context);
-    final row = Row(
-      children: [
-        Container(
-          width: 58,
-          height: 58,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [colors.primary, const Color(0xFF4F8CFF)],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: colors.primary.withValues(alpha: 0.35),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Icon(icon, color: Colors.white, size: 28),
-        ),
-        const SizedBox(width: 18),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: theme.textTheme.headlineLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
+    final muted = colors.onSurfaceVariant;
+    // Celular em pé: título com a ação ao lado e a explicação embaixo, na
+    // largura toda. O menu já mostra o ícone da tela.
+    if (isCompact(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(subtitle, style: theme.textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant)),
-            ],
-          ),
+                ?trailing,
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(subtitle, style: theme.textTheme.bodyMedium?.copyWith(color: muted)),
+          ],
         ),
-        if (!compact) ?trailing,
-      ],
-    );
+      );
+    }
     return Padding(
-      padding: EdgeInsets.fromLTRB(0, compact ? 20 : 36, 0, compact ? 20 : 28),
-      child: compact && trailing != null
-          ? Column(
+      padding: const EdgeInsets.fromLTRB(0, 36, 0, 28),
+      child: Row(
+        children: [
+          Container(
+            width: 58,
+            height: 58,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [colors.primary, const Color(0xFF4F8CFF)],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: colors.primary.withValues(alpha: 0.35),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Icon(icon, color: Colors.white, size: 28),
+          ),
+          const SizedBox(width: 18),
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [row, const SizedBox(height: 16), trailing!],
-            )
-          : row,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.headlineLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(subtitle, style: theme.textTheme.bodyLarge?.copyWith(color: muted)),
+              ],
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
     );
   }
 }
@@ -469,11 +495,29 @@ class SectionCard extends StatelessWidget {
 
 /// Largura máxima e margens padrão das telas de conteúdo (Addons, Trackers,
 /// Painel, Ajustes), com um brilho suave da cor do app no topo.
-class PageBody extends StatelessWidget {
+class PageBody extends StatefulWidget {
   const PageBody({super.key, required this.children, this.maxWidth = 960});
 
   final List<Widget> children;
   final double maxWidth;
+
+  @override
+  State<PageBody> createState() => _PageBodyState();
+}
+
+class _PageBodyState extends State<PageBody> {
+  final _scrolled = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _scrolled.dispose();
+    super.dispose();
+  }
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.depth == 0) _scrolled.value = n.metrics.pixels > 4;
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -514,16 +558,44 @@ class PageBody extends StatelessWidget {
         Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            child: ListView(
-              // Soma a barra de status do celular (zero no computador).
-              padding: isCompact(context)
-                  ? EdgeInsets.fromLTRB(16, 8 + MediaQuery.paddingOf(context).top, 16, 32)
-                  : EdgeInsets.fromLTRB(40, 8 + MediaQuery.paddingOf(context).top, 40, 48),
-              children: children,
+            constraints: BoxConstraints(maxWidth: widget.maxWidth),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onScroll,
+              child: ListView(
+                // Soma a barra de status do celular (zero no computador).
+                padding: isCompact(context)
+                    ? EdgeInsets.fromLTRB(16, 8 + MediaQuery.paddingOf(context).top, 16, 32)
+                    : EdgeInsets.fromLTRB(40, 8 + MediaQuery.paddingOf(context).top, 40, 48),
+                children: widget.children,
+              ),
             ),
           ),
         ),
+        // Celular: o que rola some antes de passar por trás da barra de status.
+        if (isCompact(context))
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: MediaQuery.paddingOf(context).top + 8,
+            child: IgnorePointer(
+              child: ValueListenableBuilder(
+                valueListenable: _scrolled,
+                builder: (context, on, child) =>
+                    AnimatedOpacity(opacity: on ? 1 : 0, duration: Motion.fast, child: child),
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xF20B0C10), Color(0xE60B0C10), Color(0x000B0C10)],
+                      stops: [0, 0.7, 1],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
