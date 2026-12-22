@@ -8,10 +8,10 @@ pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
 }
 
-/// Versão do core em Rust (para a tela "sobre" e diagnóstico).
+/// Versão do Voltz (a linha `version:` de app/pubspec.yaml).
 #[frb(sync)]
-pub fn core_version() -> String {
-    env!("CARGO_PKG_VERSION").to_owned()
+pub fn app_version() -> String {
+    crate::app_update::CURRENT.to_owned()
 }
 
 /// Onde o app guarda cache e configurações.

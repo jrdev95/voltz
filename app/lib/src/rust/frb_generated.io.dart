@@ -10,6 +10,7 @@ import 'api/player.dart';
 import 'api/settings.dart';
 import 'api/sources.dart';
 import 'api/trackers.dart';
+import 'api/update.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
@@ -35,7 +36,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected AddonInfo dco_decode_addon_info(dynamic raw);
 
+@protected AppUpdate dco_decode_app_update(dynamic raw);
+
 @protected bool dco_decode_bool(dynamic raw);
+
+@protected AppUpdate dco_decode_box_autoadd_app_update(dynamic raw);
 
 @protected EngineSettings dco_decode_box_autoadd_engine_settings(dynamic raw);
 
@@ -95,6 +100,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected String? dco_decode_opt_String(dynamic raw);
 
+@protected AppUpdate? dco_decode_opt_box_autoadd_app_update(dynamic raw);
+
 @protected double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
 @protected PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
@@ -127,6 +134,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected int dco_decode_u_32(dynamic raw);
 
+@protected BigInt dco_decode_u_64(dynamic raw);
+
 @protected int dco_decode_u_8(dynamic raw);
 
 @protected void dco_decode_unit(dynamic raw);
@@ -137,7 +146,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected AddonInfo sse_decode_addon_info(SseDeserializer deserializer);
 
+@protected AppUpdate sse_decode_app_update(SseDeserializer deserializer);
+
 @protected bool sse_decode_bool(SseDeserializer deserializer);
+
+@protected AppUpdate sse_decode_box_autoadd_app_update(SseDeserializer deserializer);
 
 @protected EngineSettings sse_decode_box_autoadd_engine_settings(SseDeserializer deserializer);
 
@@ -197,6 +210,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected String? sse_decode_opt_String(SseDeserializer deserializer);
 
+@protected AppUpdate? sse_decode_opt_box_autoadd_app_update(SseDeserializer deserializer);
+
 @protected double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
 @protected PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
@@ -229,6 +244,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected int sse_decode_u_32(SseDeserializer deserializer);
 
+@protected BigInt sse_decode_u_64(SseDeserializer deserializer);
+
 @protected int sse_decode_u_8(SseDeserializer deserializer);
 
 @protected void sse_decode_unit(SseDeserializer deserializer);
@@ -239,7 +256,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected void sse_encode_addon_info(AddonInfo self, SseSerializer serializer);
 
+@protected void sse_encode_app_update(AppUpdate self, SseSerializer serializer);
+
 @protected void sse_encode_bool(bool self, SseSerializer serializer);
+
+@protected void sse_encode_box_autoadd_app_update(AppUpdate self, SseSerializer serializer);
 
 @protected void sse_encode_box_autoadd_engine_settings(EngineSettings self, SseSerializer serializer);
 
@@ -299,6 +320,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected void sse_encode_opt_String(String? self, SseSerializer serializer);
 
+@protected void sse_encode_opt_box_autoadd_app_update(AppUpdate? self, SseSerializer serializer);
+
 @protected void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
 @protected void sse_encode_opt_box_autoadd_i_64(PlatformInt64? self, SseSerializer serializer);
@@ -330,6 +353,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 @protected void sse_encode_u_16(int self, SseSerializer serializer);
 
 @protected void sse_encode_u_32(int self, SseSerializer serializer);
+
+@protected void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
 @protected void sse_encode_u_8(int self, SseSerializer serializer);
 

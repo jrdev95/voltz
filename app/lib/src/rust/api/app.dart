@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
             
 
-            /// Versão do core em Rust (para a tela "sobre" e diagnóstico).
-String  coreVersion() => RustLib.instance.api.crateApiAppCoreVersion();
+            /// Versão do Voltz (a linha `version:` de app/pubspec.yaml).
+String  appVersion() => RustLib.instance.api.crateApiAppAppVersion();
 
 /// Onde o app guarda cache e configurações.
 String  dataDir() => RustLib.instance.api.crateApiAppDataDir();

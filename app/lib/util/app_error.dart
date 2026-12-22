@@ -109,6 +109,28 @@ class AppError {
       return e(706, 'O app não tem permissão para gravar.');
     }
 
+    if (has(['assinatura diferente'])) {
+      return e(
+        901,
+        'Esta versão foi assinada com outra chave.',
+        'Desinstale o Voltz deste aparelho e instale a versão nova.',
+      );
+    }
+    if (has(['chegou corrompido', 'update.json', 'desviada para um endereço'])) {
+      return e(
+        902,
+        'O arquivo da atualização não passou na conferência.',
+        'Nada foi instalado. Tente de novo.',
+      );
+    }
+    if (has(['instalação recusada', 'não abriu a tela de instalação'])) {
+      return e(
+        903,
+        'O aparelho não deixou instalar.',
+        'Permita instalar apps pelo Voltz nas configurações do aparelho.',
+      );
+    }
+
     // Valores recusados: o core já explica em português.
     if (has(['pares por vídeo:', 'porta: use', 'pasta do cache', 'opção inválida', 'endereço inválido'])) {
       return e(801, '${raw[0].toUpperCase()}${raw.substring(1)}');

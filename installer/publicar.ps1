@@ -1,0 +1,106 @@
+﻿# Publica uma versão nova do Voltz: aumenta o número, compila Windows e Android,
+# envia o código e cria a versão no GitHub. Os apps instalados avisam sozinhos.
+#
+# Uso:  powershell -ExecutionPolicy Bypass -File installer\publicar.ps1 "O que mudou"
+#       ... -Versao 1.1.0   para escolher o número (sem isso: 1.0.0 -> 1.0.1)
+param(
+    [Parameter(Mandatory = $true, Position = 0)][string]$Novidades,
+    [string]$Versao
+)
+$ErrorActionPreference = 'Stop'
+$repo = 'jrdev95/voltz'
+$root = Split-Path $PSScriptRoot -Parent
+$pubspec = Join-Path $root 'app\pubspec.yaml'
+$dist = Join-Path $root 'dist'
+$utf8 = New-Object System.Text.UTF8Encoding $false
+Set-Location $root
+
+function Run($exe, [string[]]$arguments) {
+    & $exe @arguments
+    if ($LASTEXITCODE -ne 0) { throw "Falhou: $exe $($arguments -join ' ')" }
+}
+
+# ---- Confere tudo ANTES de compilar, que demora ----
+foreach ($c in 'git', 'flutter', 'gh') {
+    if (-not (Get-Command $c -ErrorAction SilentlyContinue)) {
+        if ($c -eq 'gh') { throw 'Falta o GitHub CLI: winget install GitHub.cli  (depois abra outro terminal e rode: gh auth login)' }
+        throw "O comando $c não foi encontrado no PATH."
+    }
+}
+& gh auth status
+if ($LASTEXITCODE -ne 0) { throw 'Entre no GitHub primeiro: gh auth login' }
+if (-not (Test-Path 'app\android\key.properties')) {
+    throw 'Falta a chave de assinatura: rode installer\criar-chave.ps1. Sem ela, os aparelhos recusam a atualização.'
+}
+if (Get-Process Voltz -ErrorAction SilentlyContinue) { throw 'Feche o Voltz antes de publicar.' }
+
+$old = [IO.File]::ReadAllText($pubspec)
+$m = [regex]::Match($old, '(?m)^version:\s*(\d+)\.(\d+)\.(\d+)\+(\d+)')
+if (-not $m.Success) { throw 'Não entendi a linha version: de app\pubspec.yaml.' }
+$n = $m.Groups[1..4] | ForEach-Object { [int]$_.Value }
+$current = [version]"$($n[0]).$($n[1]).$($n[2])"
+if (-not $Versao) { $Versao = "$($n[0]).$($n[1]).$($n[2] + 1)" }
+if ($Versao -notmatch '^\d+\.\d+\.\d+$') { throw 'A versão precisa ser como 1.2.0.' }
+if ([version]$Versao -le $current) { throw "A versão $Versao precisa ser maior que a atual ($current)." }
+$tag = "v$Versao"
+
+# O código publicado precisa ser o mesmo que foi compilado.
+$changes = @(& git status --porcelain)
+if ($LASTEXITCODE -ne 0) { throw 'O git não respondeu nesta pasta.' }
+if ($changes.Count -gt 0) {
+    Write-Host 'Mudanças que vão junto nesta versão:' -ForegroundColor Yellow
+    $changes | ForEach-Object { Write-Host "  $_" }
+    if ((Read-Host 'Incluir tudo? (s/N)') -notmatch '^[sS]') { throw 'Cancelado. Nada foi publicado.' }
+}
+
+# ---- Compila com o número novo ----
+$published = $false
+try {
+    $new = $old.Remove($m.Index, $m.Length).Insert($m.Index, "version: $Versao+$($n[3] + 1)")
+    [IO.File]::WriteAllText($pubspec, $new, $utf8)
+
+    & (Join-Path $PSScriptRoot 'build-android.ps1')
+    & (Join-Path $PSScriptRoot 'build-windows.ps1')
+
+    # O que o app consulta: número, novidades e como conferir cada arquivo.
+    $files = [ordered]@{}
+    $upload = @()
+    $names = [ordered]@{
+        'android-arm64-v8a'   = "Voltz-$Versao-android-arm64-v8a.apk"
+        'android-armeabi-v7a' = "Voltz-$Versao-android-armeabi-v7a.apk"
+        'android-x86_64'      = "Voltz-$Versao-android-x86_64.apk"
+        'windows'             = "Voltz-$Versao-windows-setup.exe"
+    }
+    foreach ($key in $names.Keys) {
+        $path = Join-Path $dist $names[$key]
+        if (-not (Test-Path $path)) { throw "Não foi gerado: $path" }
+        $files[$key] = [ordered]@{
+            name   = $names[$key]
+            size   = (Get-Item $path).Length
+            sha256 = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+        }
+        $upload += $path
+    }
+    $upload += Join-Path $dist "Voltz-$Versao-windows-portatil.zip"
+    $manifest = Join-Path $dist 'update.json'
+    $json = [ordered]@{ version = $Versao; notes = $Novidades; files = $files } | ConvertTo-Json -Depth 5
+    [IO.File]::WriteAllText($manifest, $json, $utf8)
+    $upload += $manifest
+    $notes = Join-Path $dist 'novidades.txt'
+    [IO.File]::WriteAllText($notes, $Novidades, $utf8)
+
+    # ---- Publica ----
+    Run 'git' @('add', '-A')
+    Run 'git' @('commit', '-m', "Voltz $Versao")
+    $published = $true # daqui em diante, o número novo já está no histórico
+    Run 'git' @('push', 'origin', 'HEAD')
+    # Rascunho primeiro: os apps só enxergam a versão com todos os arquivos lá.
+    $branch = (& git rev-parse HEAD).Trim()
+    Run 'gh' (@('release', 'create', $tag) + $upload + @('--repo', $repo, '--target', $branch, '--title', "Voltz $Versao", '--notes-file', $notes, '--draft'))
+    Run 'gh' @('release', 'edit', $tag, '--repo', $repo, '--draft=false', '--latest')
+} catch {
+    if (-not $published) { [IO.File]::WriteAllText($pubspec, $old, $utf8) }
+    throw
+}
+Write-Host ''
+Write-Host "Voltz $Versao publicado: https://github.com/$repo/releases/tag/$tag" -ForegroundColor Green

@@ -50,8 +50,15 @@ Name: "{autodesktop}\Voltz"; Filename: "{app}\Voltz.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Voltz.exe"; Description: "{cm:LaunchProgram,Voltz}"; Flags: nowait postinstall skipifsilent
+; Atualização pelo próprio app (/SILENT /RELAUNCH=1): abre o Voltz de novo no fim.
+Filename: "{app}\Voltz.exe"; Flags: nowait; Check: Relaunch
 
 [Code]
+function Relaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Dir: String;

@@ -7,7 +7,9 @@ import '../player/watch_history.dart';
 import '../src/rust/api/app.dart' as core;
 import '../src/rust/api/settings.dart' as settings;
 import '../src/rust/api/sources.dart' as sources;
+import '../src/rust/api/update.dart';
 import '../util/device.dart';
+import '../widgets/app_update.dart';
 import '../widgets/common.dart';
 
 /// Ajustes: rede (limites, uTP, UPnP, porta, pares), armazenamento (pasta do
@@ -110,6 +112,26 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  bool _checkingUpdate = false;
+
+  Future<void> _checkUpdate() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      final update = await checkAppUpdate(manual: true);
+      if (!mounted) return;
+      if (update == null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Você já está na versão mais nova.')));
+      } else {
+        await showAppUpdate(context, update);
+      }
+    } catch (e) {
+      if (mounted) showFailureToast(context, 'Falha ao procurar atualização', e);
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
     }
   }
 
@@ -428,7 +450,16 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Voltz · core ${core.coreVersion()}', style: theme.textTheme.titleSmall),
+                Row(
+                  children: [
+                    Expanded(child: Text('Voltz ${core.appVersion()}', style: theme.textTheme.titleSmall)),
+                    OutlinedButton.icon(
+                      onPressed: _checkingUpdate ? null : _checkUpdate,
+                      icon: const Icon(Icons.system_update_rounded, size: 18),
+                      label: Text(_checkingUpdate ? 'Procurando…' : 'Procurar atualização'),
+                    ),
+                  ],
+                ),
                 const SizedBox(height: 6),
                 if (storage != null)
                   Row(

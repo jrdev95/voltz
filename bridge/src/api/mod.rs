@@ -5,3 +5,4 @@ pub mod player;
 pub mod settings;
 pub mod sources;
 pub mod trackers;
+pub mod update;

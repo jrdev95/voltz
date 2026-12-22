@@ -512,7 +512,7 @@ class _Footer extends StatelessWidget {
         ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Column(
       children: [
-        Text('core ${core.coreVersion()}', style: style),
+        Text('Voltz ${core.appVersion()}', style: style),
         SelectableText(core.dataDir(), style: style),
       ],
     );

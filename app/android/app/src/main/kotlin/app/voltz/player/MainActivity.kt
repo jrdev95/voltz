@@ -9,6 +9,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var updater: AppInstaller? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         // Lido uma vez pelo Dart ao abrir (lib/util/device.dart).
@@ -20,6 +22,13 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+        updater = AppInstaller(this, flutterEngine.dartExecutor.binaryMessenger)
+    }
+
+    override fun onDestroy() {
+        updater?.close()
+        updater = null
+        super.onDestroy()
     }
 
     private fun isTv(): Boolean {

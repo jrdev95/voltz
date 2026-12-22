@@ -3,6 +3,21 @@
 Tudo sai na pasta `dist/`. A versão vem da linha `version:` de `app/pubspec.yaml`
 (aumente também o número depois do `+`: o Android exige para atualizar).
 
+## Publicar uma versão (o caminho normal)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer\publicar.ps1 "O que mudou nesta versão"
+```
+
+Aumenta o número da versão, compila Android e Windows, envia o código e cria a
+versão no GitHub. Os apps instalados avisam na próxima abertura. Para escolher o
+número: `-Versao 1.1.0`.
+
+Só na primeira vez: `winget install GitHub.cli`, abrir outro terminal e
+`gh auth login`.
+
+As seções abaixo servem para gerar os arquivos sem publicar.
+
 ## Windows
 
 ```powershell

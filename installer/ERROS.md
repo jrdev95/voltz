@@ -16,4 +16,7 @@
 | 703 a 705 | Torrent sem vídeo, ou o motor não abriu | Escolher outra opção ou reabrir o app |
 | 706 | Sem permissão para gravar | Trocar a pasta do cache |
 | 801 | Valor recusado nos ajustes | A mensagem diz o que é aceito |
+| 901 | Atualização assinada com outra chave | Desinstalar o app e instalar a versão nova |
+| 902 | O arquivo da atualização não passou na conferência | Tentar de novo |
+| 903 | O aparelho não deixou instalar | Permitir instalar apps pelo Voltz |
 | 999 | Não identificado | Abrir "Detalhes" e anotar o texto |

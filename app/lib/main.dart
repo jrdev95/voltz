@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -14,6 +15,7 @@ import 'src/rust/api/trackers.dart' as trackers_api;
 import 'src/rust/frb_generated.dart';
 import 'util/device.dart';
 import 'util/tv.dart';
+import 'widgets/app_update.dart';
 import 'widgets/common.dart';
 import 'widgets/intro.dart';
 import 'widgets/side_nav.dart';
@@ -263,6 +265,16 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _refreshTrackerCount();
+    // Depois da abertura e da Home carregarem.
+    _updateTimer = Timer(const Duration(seconds: 6), () => offerAppUpdate(context));
+  }
+
+  Timer? _updateTimer;
+
+  @override
+  void dispose() {
+    _updateTimer?.cancel();
+    super.dispose();
   }
 
   /// Lido do disco pelo core (sem rede): barato, então atualiza a cada troca de aba.
