@@ -19,6 +19,13 @@ apply_standard_settings(${BINARY_NAME})
 # Add preprocessor definitions for the application ID.
 add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 
+# A libgcc_s tem de ser carregada antes do Flutter: do 3.50.0 ao 3.50.3 ele
+# exporta parte das funções _Unwind_*, e o LuaJIT da libmpv, usando as dele,
+# derruba o app ao abrir um vídeo (flutter/flutter#196402). Pode sair quando o
+# Flutter estável trouxer a correção (flutter/flutter#196451).
+target_link_options(${BINARY_NAME} PRIVATE
+  "LINKER:--push-state,--no-as-needed,-lgcc_s,--pop-state")
+
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)

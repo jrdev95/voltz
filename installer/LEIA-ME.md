@@ -9,12 +9,15 @@ Tudo sai na pasta `dist/`. A versão vem da linha `version:` de `app/pubspec.yam
 powershell -ExecutionPolicy Bypass -File installer\publicar.ps1 "O que mudou nesta versão"
 ```
 
-Aumenta o número da versão, compila Android e Windows, envia o código e cria a
-versão no GitHub. Os apps instalados avisam na próxima abertura. Para escolher o
+Aumenta o número da versão, compila Android, Windows e Linux, envia o código e
+cria a versão no GitHub. Os apps instalados avisam na próxima abertura. Para escolher o
 número: `-Versao 1.1.0`.
 
 Só na primeira vez: `winget install GitHub.cli`, abrir outro terminal e
 `gh auth login`.
+
+O Linux é compilado no Ubuntu 24.04 do WSL, preparado como na seção Linux. Para
+publicar sem ele: `-SemLinux`.
 
 As seções abaixo servem para gerar os arquivos sem publicar.
 
@@ -62,12 +65,32 @@ está instalado.
 
 Para compilar em outro PC, copie os dois arquivos para `app\android`.
 
-## Linux (ou WSL no Windows)
+## Linux (Ubuntu 24.04, instalado ou no WSL)
+
+No Windows, instale o Ubuntu uma vez, no PowerShell:
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+Depois, dentro do Ubuntu, também uma vez só:
 
 ```bash
+sudo apt update
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev rsync git curl unzip xz-utils
-git clone --depth 1 -b stable https://github.com/flutter/flutter.git ~/flutter
-curl https://sh.rustup.rs -sSf | sh
-export PATH="$HOME/flutter/bin:$HOME/.cargo/bin:$PATH"
+git clone --depth 1 -b 3.50.3 https://github.com/flutter/flutter.git ~/flutter
+curl https://sh.rustup.rs -sSf | sh -s -- -y
+echo 'export PATH="$HOME/flutter/bin:$HOME/.cargo/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+```
+
+O `3.50.3` é a versão do Flutter usada no Windows. Ao atualizar lá, atualize aqui.
+
+Para compilar, a partir da pasta do projeto (no WSL, ela fica em `/mnt/c/...`):
+
+```bash
 bash installer/build-linux.sh
 ```
+
+Saem dois arquivos em `dist`: o `.deb`, para o Ubuntu 24.04 ou mais novo, e o
+`.tar.gz`, para as outras distribuições (as instruções vão dentro dele).

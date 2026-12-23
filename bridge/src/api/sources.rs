@@ -7,7 +7,7 @@ use trackerboost_core::magnet::{parse_sources, InfoHash};
 use trackerboost_probe::{announced_seeders, probe, score, ProbeConfig, Target};
 
 use crate::state::{
-    on_runtime, probe_sources_enabled, save_probe_sources, source_history, updater,
+    on_runtime, probe_sources_enabled, save_probe_sources, source_history, updater_with_list,
 };
 
 /// Um stream de torrent da lista.
@@ -69,7 +69,7 @@ pub async fn rank_sources(items: Vec<SourceInput>) -> anyhow::Result<Vec<SourceR
                 })
                 .collect();
             // Os primeiros da lista do Voltz são os mais estáveis.
-            let common = updater().await?.trackers();
+            let common = updater_with_list().await?.trackers();
             probe(&targets, &common, ProbeConfig::default()).await
         } else {
             Default::default()

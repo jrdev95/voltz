@@ -39,6 +39,8 @@ class TopNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bg = Theme.of(context).scaffoldBackgroundColor;
+    // Tablet: a barra de status fica por cima do app.
+    final top = MediaQuery.paddingOf(context).top;
     final width = MediaQuery.sizeOf(context).width;
     // Os dois lados têm a mesma largura: a busca fica no centro da janela.
     final searchWidth = math.min(440.0, math.max(160.0, width - 500));
@@ -46,9 +48,9 @@ class TopNav extends StatelessWidget {
       valueListenable: solid,
       builder: (context, on, _) => AnimatedContainer(
         duration: Motion.medium,
-        height: height,
+        height: height + top,
         color: bg.withValues(alpha: on ? 1 : 0),
-        padding: const EdgeInsets.symmetric(horizontal: 48),
+        padding: EdgeInsets.fromLTRB(48, top, 48, 0),
         child: Row(
           children: [
             Expanded(

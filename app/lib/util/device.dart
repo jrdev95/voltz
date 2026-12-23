@@ -13,6 +13,13 @@ abstract final class Device {
   /// Celular ou tablet: a tela é o controle.
   static bool get isPhone => isAndroid && !isTv;
 
+  /// Tablet ou emulador de PC: usa o desenho do computador, com toque. Celular
+  /// deitado também é largo, mas baixo demais para ele.
+  static bool isLarge = false;
+
+  /// Cantos e botões arredondados: onde se toca com o dedo ou se vê de longe.
+  static bool get isSoft => isAndroid && !isLarge;
+
   /// Para os textos: "neste aparelho" ou "neste PC".
   static String get here => isAndroid ? 'neste aparelho' : 'neste PC';
 
@@ -26,6 +33,8 @@ abstract final class Device {
     isAndroid = true;
     final info = await _channel.invokeMapMethod<String, Object?>('info');
     isTv = info?['isTv'] == true;
+    final smallest = info?['smallestWidth'];
+    isLarge = !isTv && smallest is int && smallest >= 480;
     filesDir = info?['filesDir'] as String?;
   }
 
@@ -35,3 +44,7 @@ abstract final class Device {
 
 /// Tela estreita (celular em pé): menu embaixo e margens menores.
 bool isCompact(BuildContext context) => MediaQuery.sizeOf(context).width < 640;
+
+/// O desenho do computador: menu no topo, linhas em vez de cartões. Vale também
+/// para tablets e emuladores de PC.
+bool isWide(BuildContext context) => !isCompact(context) && (!Device.isAndroid || Device.isLarge);

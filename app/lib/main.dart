@@ -11,6 +11,7 @@ import 'pages/home_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/trackers_page.dart';
 import 'src/rust/api/app.dart' as core;
+import 'src/rust/api/trackers.dart' show trackerStatus;
 import 'src/rust/frb_generated.dart';
 import 'util/device.dart';
 import 'util/paced_binding.dart';
@@ -43,6 +44,10 @@ Future<void> main(List<String> args) async {
   if (bench != null) {
     updateMode.value = UpdateMode.manual; // nenhum aviso no meio da medição
     bench.run();
+  } else {
+    // A primeira chamada liga a renovação automática da lista de trackers. Sem
+    // isso, um app recém-instalado não teria lista para medir as fontes.
+    trackerStatus().then((_) {}, onError: (_) {});
   }
   runApp(bench?.empty ?? false ? const BenchList() : const VoltzApp());
 }
@@ -69,7 +74,7 @@ ThemeData _theme() {
   const transitions = ZoomPageTransitionsBuilder();
   final radius12 = BorderRadius.circular(corner(12));
   final radius16 = BorderRadius.circular(corner(16));
-  final OutlinedBorder stadium = Device.isAndroid
+  final OutlinedBorder stadium = Device.isSoft
       ? const StadiumBorder()
       : RoundedRectangleBorder(borderRadius: BorderRadius.circular(8));
   final hairline = BorderSide(color: Colors.white.withValues(alpha: 0.07));
@@ -135,7 +140,7 @@ ThemeData _theme() {
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(shape: Device.isAndroid ? const CircleBorder() : stadium),
+      style: IconButton.styleFrom(shape: Device.isSoft ? const CircleBorder() : stadium),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: SegmentedButton.styleFrom(
@@ -169,7 +174,7 @@ ThemeData _theme() {
       backgroundColor: const Color(0xFF1E1E1E),
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Device.isAndroid ? 26 : 12),
+        borderRadius: BorderRadius.circular(Device.isSoft ? 26 : 12),
         side: hairline,
       ),
     ),
@@ -299,7 +304,7 @@ class VoltzApp extends StatelessWidget {
   }
 }
 
-/// As áreas do app: menu no topo no computador e na TV; barra lateral no celular deitado;
+/// As áreas do app: menu no topo no computador, em tablets, emuladores e na TV; barra lateral no celular deitado;
 /// menu embaixo no celular em pé.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -447,7 +452,7 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final compact = isCompact(context);
-    final desktop = !compact && !Device.isAndroid;
+    final desktop = isWide(context);
     // Janela estreitada em Trackers ou Painel e alargada: no computador, moram em Ajustes.
     if (desktop && (_index == 2 || _index == _dashboardTab)) {
       _index = _settingsTab;
@@ -465,9 +470,9 @@ class _AppShellState extends State<AppShell> {
       else
         HomePage(
           key: _home,
-          search: Device.isAndroid ? null : _search,
-          scrolled: Device.isAndroid ? null : _homeScrolled,
-          showTopBar: compact || Device.isPhone,
+          search: Device.isSoft ? null : _search,
+          scrolled: Device.isSoft ? null : _homeScrolled,
+          showTopBar: compact || Device.isPhone && !desktop,
         ),
       AddonsPage(
         onChanged: () => setState(() {
@@ -477,7 +482,7 @@ class _AppShellState extends State<AppShell> {
       ),
       const TrackerStatusPage(),
       DashboardPage(key: ValueKey(_dashboardRevision)),
-      SettingsPage(onReloadCatalogs: Device.isPhone ? null : () => _home.currentState?.refresh()),
+      SettingsPage(onReloadCatalogs: Device.isPhone && !desktop ? null : () => _home.currentState?.refresh()),
     ];
     final body = Stack(
       fit: StackFit.expand,
@@ -504,11 +509,16 @@ class _AppShellState extends State<AppShell> {
                         ? pages[i]
                         : Padding(
                             padding: desktop
-                                ? const EdgeInsets.only(top: TopNav.height)
+                                ? EdgeInsets.only(top: TopNav.height + MediaQuery.paddingOf(context).top)
                                 : Device.isTv
                                 ? const EdgeInsets.only(top: TvNav.height)
                                 : const EdgeInsets.only(left: SideNav.width),
-                            child: pages[i],
+                            // A barra de status já está nesse recuo.
+                            child: MediaQuery.removePadding(
+                              context: context,
+                              removeTop: desktop,
+                              child: pages[i],
+                            ),
                           ),
                   ),
                 ),

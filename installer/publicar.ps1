@@ -1,11 +1,15 @@
-﻿# Publica uma versão nova do Voltz: aumenta o número, compila Windows e Android,
+﻿# Publica uma versão nova do Voltz: aumenta o número, compila Android, Windows e
+# Linux (este no Ubuntu do WSL),
 # envia o código e cria a versão no GitHub. Os apps instalados avisam sozinhos.
 #
 # Uso:  powershell -ExecutionPolicy Bypass -File installer\publicar.ps1 "O que mudou"
 #       ... -Versao 1.1.0   para escolher o número (sem isso: 1.0.0 -> 1.0.1)
+#       ... -SemLinux       para publicar sem o Linux
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Novidades,
-    [string]$Versao
+    [string]$Versao,
+    [switch]$SemLinux,
+    [string]$Ubuntu = 'Ubuntu-24.04'
 )
 $ErrorActionPreference = 'Stop'
 $repo = 'jrdev95/voltz'
@@ -31,6 +35,11 @@ foreach ($c in 'git', 'flutter', 'gh') {
 if ($LASTEXITCODE -ne 0) { throw 'Entre no GitHub primeiro: gh auth login' }
 if (-not (Test-Path 'app\android\key.properties')) {
     throw 'Falta a chave de assinatura: rode installer\criar-chave.ps1. Sem ela, os aparelhos recusam a atualização.'
+}
+if (-not $SemLinux) {
+    if (-not (Get-Command wsl -ErrorAction SilentlyContinue)) { throw 'Falta o WSL para compilar o Linux. Para publicar sem ele: -SemLinux' }
+    & wsl -d $Ubuntu --cd $root -- bash installer/build-linux.sh --conferir
+    if ($LASTEXITCODE -ne 0) { throw "O Linux não vai compilar no $Ubuntu (veja a mensagem acima). Para publicar sem ele: -SemLinux" }
 }
 if (Get-Process Voltz -ErrorAction SilentlyContinue) { throw 'Feche o Voltz antes de publicar.' }
 
@@ -61,6 +70,7 @@ try {
 
     & (Join-Path $PSScriptRoot 'build-android.ps1')
     & (Join-Path $PSScriptRoot 'build-windows.ps1')
+    if (-not $SemLinux) { Run 'wsl' @('-d', $Ubuntu, '--cd', $root, '--', 'bash', 'installer/build-linux.sh') }
 
     # O que o app consulta: número, novidades e como conferir cada arquivo.
     $files = [ordered]@{}
@@ -71,6 +81,7 @@ try {
         'android-x86_64'      = "Voltz-$Versao-android-x86_64.apk"
         'windows'             = "Voltz-$Versao-windows-setup.exe"
     }
+    if (-not $SemLinux) { $names['linux'] = "voltz-$Versao-linux-amd64.deb" }
     foreach ($key in $names.Keys) {
         $path = Join-Path $dist $names[$key]
         if (-not (Test-Path $path)) { throw "Não foi gerado: $path" }
@@ -82,6 +93,7 @@ try {
         $upload += $path
     }
     $upload += Join-Path $dist "Voltz-$Versao-windows-portatil.zip"
+    if (-not $SemLinux) { $upload += Join-Path $dist "voltz-$Versao-linux-amd64.tar.gz" }
     $manifest = Join-Path $dist 'update.json'
     $json = [ordered]@{ version = $Versao; notes = $Novidades; files = $files } | ConvertTo-Json -Depth 5
     [IO.File]::WriteAllText($manifest, $json, $utf8)
@@ -117,6 +129,12 @@ foreach ($i in 1..30) {
     }
     Start-Sleep -Seconds 10
 }
+# As versões anteriores continuam no GitHub: aqui fica só a atual. Um arquivo
+# preso por outro programa não atrapalha; sai na próxima.
+Get-ChildItem $dist -File -Filter 'Voltz-*' |
+    Where-Object { $_.Name -match '^Voltz-\d+\.\d+\.\d+-' -and $_.Name -notlike "Voltz-$Versao-*" } |
+    Remove-Item -ErrorAction SilentlyContinue
+
 if (-not $visible) { Write-Host 'Ainda não apareceu. Está publicado; tente atualizar os apps daqui a alguns minutos.' -ForegroundColor Yellow }
 Write-Host ''
 Write-Host "VoltzCine $Versao publicado: https://github.com/$repo/releases/tag/$tag" -ForegroundColor Green

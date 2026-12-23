@@ -379,6 +379,27 @@ impl<F: Fetcher> Updater<F> {
         Ok(outcome)
     }
 
+    /// Espera a atualização em andamento, se houver.
+    pub async fn wait_running(&self) {
+        drop(self.running.lock().await);
+    }
+
+    /// Primeira execução: sem lista nenhuma, espera ela chegar (ou baixa agora)
+    /// por no máximo `limit`. Com lista, volta na hora, mesmo vencida.
+    pub async fn ensure_list(&self, limit: Duration) {
+        if self.downloaded_count() > 0 {
+            return;
+        }
+        let _ = tokio::time::timeout(limit, async {
+            self.wait_running().await;
+            if self.downloaded_count() == 0 {
+                // Falha já fica registrada no status.
+                let _ = self.update_now().await;
+            }
+        })
+        .await;
+    }
+
     /// Tenta os espelhos de uma fonte em ordem. Devolve o espelho que funcionou,
     /// os trackers válidos e quantas entradas da própria fonte foram descartadas.
     async fn fetch_source(&self, source: &Source) -> Result<(Url, Vec<Url>, usize), String> {

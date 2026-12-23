@@ -255,7 +255,7 @@ class _SettingsPageState extends State<SettingsPage> {
     (
       icon: Icons.insights_rounded,
       title: 'Registro de sessões',
-      subtitle: 'O que aparece ${Device.isPhone ? 'no Painel' : 'em Estatísticas'}.',
+      subtitle: 'O que aparece ${Device.isPhone && !isWide(context) ? 'no Painel' : 'em Estatísticas'}.',
       question: 'Apagar o registro de sessões?',
       effect: 'As estatísticas voltam a ficar vazias.',
       action: settings.clearSessionLog,
@@ -274,7 +274,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     if (isCompact(context)) return _MobileSettings(this);
     if (Device.isTv) return _TvSettings(this);
-    return Device.isAndroid ? _MobileSettings(this) : _DesktopSettings(this);
+    return isWide(context) ? _DesktopSettings(this) : _MobileSettings(this);
   }
 
   // Seção aberta no computador e na TV.

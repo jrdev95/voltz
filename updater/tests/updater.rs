@@ -225,6 +225,38 @@ async fn nao_roda_duas_atualizacoes_ao_mesmo_tempo() {
 }
 
 #[tokio::test]
+async fn primeira_vez_espera_a_lista_em_andamento() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake {
+        delay: Duration::from_millis(200),
+        ..Fake::default().with(A, Ok(&list(5)))
+    };
+    let store = Store::open(dir.path()).await.unwrap();
+    let up = Arc::new(Updater::load(cfg(), fake, store).await.unwrap());
+    let (alive, shutdown) = watch::channel(false);
+    tokio::spawn(up.clone().run(shutdown));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // O laço já está baixando: espera a lista dele, sem baixar outra.
+    up.ensure_list(Duration::from_secs(5)).await;
+    assert_eq!(up.trackers().len(), 5);
+    drop(alive);
+}
+
+#[tokio::test]
+async fn primeira_vez_nao_trava_sem_internet() {
+    let dir = tempfile::tempdir().unwrap();
+    let slow = Fake {
+        delay: Duration::from_secs(60),
+        ..Fake::default()
+    };
+    let up = updater(&dir, slow).await;
+    let start = std::time::Instant::now();
+    up.ensure_list(Duration::from_millis(100)).await;
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(up.trackers().is_empty());
+}
+
+#[tokio::test]
 async fn status_corrompido_nao_impede_o_app() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("status.json"), b"{ isso nao e json").unwrap();

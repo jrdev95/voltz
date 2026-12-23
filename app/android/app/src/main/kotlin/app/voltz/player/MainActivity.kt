@@ -18,7 +18,13 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "voltz/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "info" -> result.success(mapOf("isTv" to isTv(), "filesDir" to filesDir.absolutePath))
+                    "info" -> result.success(
+                        mapOf(
+                            "isTv" to isTv(),
+                            "filesDir" to filesDir.absolutePath,
+                            "smallestWidth" to resources.configuration.smallestScreenWidthDp,
+                        ),
+                    )
                     // SENSOR: vira de lado mesmo com a rotação automática desligada.
                     "landscape" -> {
                         requestedOrientation =

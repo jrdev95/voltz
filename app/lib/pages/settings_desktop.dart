@@ -72,7 +72,10 @@ class _DesktopSettings extends StatelessWidget {
     final (about, rows) = switch (open) {
       'Rede' => ('Os limites de velocidade valem na hora, até com vídeo tocando.', _network(context)),
       'Armazenamento' => ('O que é baixado de um vídeo é apagado quando você sai dele.', _storage(context)),
-      'Privacidade' => ('Tudo isto fica só neste computador.', _privacy()),
+      'Privacidade' => (
+        'Tudo isto fica só ${Device.isAndroid ? 'neste aparelho' : 'neste computador'}.',
+        _privacy(),
+      ),
       'Sobre' => ('Versão, atualizações e desempenho.', _about(context)),
       _ => ('Como o VoltzCine escolhe e começa os vídeos.', _playback()),
     };
@@ -200,11 +203,13 @@ class _DesktopSettings extends StatelessWidget {
   List<Widget> _storage(BuildContext context) {
     final info = page._storage;
     return [
-      DeskRow(
-        title: 'Pasta do cache',
-        about: info?.cachePath ?? '',
-        control: DeskValueButton(label: 'Mudar', onPressed: () => page._editFolder(context)),
-      ),
+      // No Android o app só pode gravar na pasta dele.
+      if (!Device.isAndroid)
+        DeskRow(
+          title: 'Pasta do cache',
+          about: info?.cachePath ?? '',
+          control: DeskValueButton(label: 'Mudar', onPressed: () => page._editFolder(context)),
+        ),
       DeskRow(
         title: 'Ocupado agora',
         about: 'Um vídeo 4K pode ocupar vários GB enquanto você assiste.',
@@ -213,7 +218,7 @@ class _DesktopSettings extends StatelessWidget {
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
       ),
-      if (info != null)
+      if (info != null && !Device.isAndroid)
         DeskRow(
           title: 'Dados do app',
           about: info.dataDir,
@@ -257,14 +262,15 @@ class _DesktopSettings extends StatelessWidget {
         ),
       ),
     ),
-    ValueListenableBuilder(
-      valueListenable: maxFluidity,
-      builder: (context, on, _) => DeskRow(
-        title: 'Fluidez máxima',
-        about: 'Em monitores acima de 100 Hz, usa cerca do dobro da placa de vídeo ao rolar.',
-        control: Switch(value: on, onChanged: setMaxFluidity),
+    if (!Device.isAndroid)
+      ValueListenableBuilder(
+        valueListenable: maxFluidity,
+        builder: (context, on, _) => DeskRow(
+          title: 'Fluidez máxima',
+          about: 'Em monitores acima de 100 Hz, usa cerca do dobro da placa de vídeo ao rolar.',
+          control: Switch(value: on, onChanged: setMaxFluidity),
+        ),
       ),
-    ),
     ValueListenableBuilder(
       valueListenable: showFrameMeter,
       builder: (context, on, _) => DeskRow(

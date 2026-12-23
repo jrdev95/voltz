@@ -120,7 +120,7 @@ Future<T?> showOptions<T>(
   required List<AppOption<T>> options,
   Offset? at,
 }) {
-  if (!Device.isAndroid && !isCompact(context)) return _menu(context, options, at);
+  if (isWide(context)) return _menu(context, options, at);
   // Celular deitado: também um painel de baixo.
   final open = Device.isTv ? showPanel<T> : _showSheet<T>;
   return open(

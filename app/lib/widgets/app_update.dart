@@ -157,13 +157,14 @@ Future<void> _showAppUpdate(BuildContext context, api.AppUpdate update) async {
       subtitle: 'Você está na ${core.appVersion()}',
       body: _Notes(update.notes),
       footnote:
-          '${(update.sizeBytes.toInt() / (1 << 20)).round()} MB. O app fecha para atualizar; seus dados continuam.',
+          '${(update.sizeBytes.toInt() / (1 << 20)).round()} MB. '
+          '${_canInstallHere ? 'O app fecha para atualizar; seus dados continuam.' : 'Abre a página de download no navegador; seus dados continuam.'}',
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Depois')),
         FilledButton(
           autofocus: true,
           onPressed: () => Navigator.pop(context, true),
-          child: const Text('Atualizar agora'),
+          child: Text(_canInstallHere ? 'Atualizar agora' : 'Baixar'),
         ),
       ],
     ),

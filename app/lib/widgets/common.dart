@@ -413,7 +413,7 @@ class SectionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    if (!Device.isAndroid && !isCompact(context)) {
+    if (isWide(context)) {
       // Computador: sem cartão em volta; o espaço separa as seções.
       return Padding(
         padding: const EdgeInsets.only(bottom: 40),
@@ -498,7 +498,7 @@ class SectionCard extends StatelessWidget {
 }
 
 /// Cantos: retos no computador, macios onde se toca ou se vê de longe.
-double corner(double soft) => Device.isAndroid ? soft : 8;
+double corner(double soft) => Device.isSoft ? soft : 8;
 
 /// Largura máxima e margens padrão das telas de conteúdo (Addons, Trackers,
 /// Painel, Ajustes).
@@ -532,7 +532,7 @@ class _PageBodyState extends State<PageBody> {
       children: [
         Align(
           // Computador e TV: alinhado com o menu.
-          alignment: Device.isPhone ? Alignment.topCenter : Alignment.topLeft,
+          alignment: Device.isPhone && !isWide(context) ? Alignment.topCenter : Alignment.topLeft,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: widget.maxWidth),
             child: NotificationListener<ScrollNotification>(

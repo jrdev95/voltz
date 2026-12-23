@@ -86,7 +86,7 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
   @override
   Widget build(BuildContext context) {
     if (Device.isTv) return _TvTrackers(this);
-    if (!Device.isAndroid && !isCompact(context)) return _DesktopTrackers(this);
+    if (isWide(context)) return _DesktopTrackers(this);
     final status = _status;
     final lastSuccess = status?.lastSuccess?.toInt();
     return Scaffold(

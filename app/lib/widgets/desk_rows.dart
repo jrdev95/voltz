@@ -23,10 +23,18 @@ class DeskGroup extends StatelessWidget {
 
 /// Um ajuste: nome e explicação à esquerda, controle à direita.
 class DeskRow extends StatelessWidget {
-  const DeskRow({super.key, required this.title, this.about = '', required this.control, this.leading});
+  const DeskRow({
+    super.key,
+    required this.title,
+    this.about = '',
+    this.aboutLines,
+    required this.control,
+    this.leading,
+  });
 
   final String title;
   final String about;
+  final int? aboutLines;
   final Widget control;
   final Widget? leading;
 
@@ -52,6 +60,8 @@ class DeskRow extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     about,
+                    maxLines: aboutLines,
+                    overflow: aboutLines == null ? null : TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, height: 1.35, color: theme.colorScheme.onSurfaceVariant),
                   ),
                 ],

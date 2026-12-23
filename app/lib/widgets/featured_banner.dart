@@ -272,10 +272,9 @@ class _Info extends StatelessWidget {
       item.name,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: (Device.isPhone ? theme.textTheme.displayMedium : theme.textTheme.displaySmall)?.copyWith(
-        fontWeight: FontWeight.w800,
-        height: 1.05,
-      ),
+      style:
+          (Device.isPhone && !isWide(context) ? theme.textTheme.displayMedium : theme.textTheme.displaySmall)
+              ?.copyWith(fontWeight: FontWeight.w800, height: 1.05),
     );
     final year = d?.releaseInfo ?? item.releaseInfo;
     final bold = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800);
@@ -286,7 +285,15 @@ class _Info extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: Device.isTv ? 340 : 420, maxHeight: Device.isTv ? 76 : 140),
+            constraints: BoxConstraints(
+              maxWidth: Device.isTv ? 340 : 420,
+              // Tela baixa: um logo alto encostaria no menu.
+              maxHeight: Device.isTv
+                  ? 76
+                  : MediaQuery.sizeOf(context).height < 640
+                  ? 90
+                  : 140,
+            ),
             child: d?.logo == null
                 ? title
                 : Image.network(
@@ -344,7 +351,7 @@ class _Buttons extends StatelessWidget {
           focusNode: focusNode,
           autofocus: Device.isTv,
           style: FilledButton.styleFrom(
-            minimumSize: Size(0, Device.isPhone ? 54 : 48),
+            minimumSize: Size(0, Device.isPhone && !isWide(context) ? 54 : 48),
             padding: const EdgeInsets.symmetric(horizontal: 28),
             textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
@@ -353,7 +360,7 @@ class _Buttons extends StatelessWidget {
           label: const Text('Assistir'),
         ),
         const SizedBox(width: 12),
-        if (Device.isPhone)
+        if (Device.isPhone && !isWide(context))
           _RoundButton(icon: Icons.info_outline_rounded, tooltip: 'Detalhes', onPressed: onWatch),
       ],
     );

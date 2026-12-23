@@ -25,7 +25,7 @@ class SearchField extends StatelessWidget {
   }
 
   Widget _field(BuildContext context) {
-    final desktop = !Device.isAndroid;
+    final desktop = !Device.isAndroid || isWide(context);
     final radius = BorderRadius.circular(desktop ? 8 : 26);
     return TextField(
       controller: controller,

@@ -434,7 +434,7 @@ double _insetOf(BuildContext context) => isCompact(context)
     ? 16
     : Device.isTv
     ? TvNav.inset
-    : Device.isAndroid
+    : !isWide(context)
     ? SideNav.width + 36
     : 48;
 

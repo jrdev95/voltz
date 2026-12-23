@@ -4,7 +4,7 @@ publish_to: 'none'
 
 # versão+número: aumente os dois a cada lançamento (o Android só atualiza por
 # cima se o número depois do + for maior).
-version: 1.0.5+6
+version: 1.0.6+7
 
 environment:
   sdk: ^3.14.3
@@ -23,6 +23,11 @@ dependencies:
   media_kit_libs_video: ^1.0.7
   # Abre o trailer no navegador (YouTube).
   url_launcher: ^6.3.0
+
+# Cópia com o vídeo pela placa no Linux; ver vendor/media_kit_video/VOLTZ.md.
+dependency_overrides:
+  media_kit_video:
+    path: ../vendor/media_kit_video
 
 dev_dependencies:
   flutter_test:

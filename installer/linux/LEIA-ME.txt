@@ -1,0 +1,20 @@
+VoltzCine para Linux
+====================
+
+1. Instale o que o app usa, se ainda não tiver:
+
+   Arch, Manjaro, EndeavourOS:  sudo pacman -S mpv gtk3 xdg-utils
+   Fedora:                      sudo dnf install mpv-libs gtk3 xdg-utils
+   Debian 13 ou mais novo:      sudo apt install libmpv2 libgtk-3-0t64 xdg-utils
+   openSUSE Tumbleweed:         sudo zypper install libmpv2 gtk3-tools xdg-utils
+
+2. Entre nesta pasta e rode:  ./voltz
+
+No Ubuntu, prefira o pacote .deb: ele instala tudo sozinho e põe o app no menu.
+
+Se aparecer "libmpv.so.2: cannot open shared object file", falta o passo 1.
+Se aparecer "GLIBC_2.xx not found", o sistema é mais antigo do que o app aceita
+(precisa ser do nível do Ubuntu 24.04).
+
+Seus dados ficam na sua pasta de usuário, e não aqui: para atualizar, é só
+trocar esta pasta pela nova.

@@ -14,68 +14,76 @@ class _DesktopDetail extends StatelessWidget {
     final meta = page._meta;
     final series = page._isSeries;
     final open = page._episode != null || page._drawer;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            open ? page._closeDrawer() : Navigator.of(context).maybePop(),
+    final top = MediaQuery.paddingOf(context).top;
+    return PopScope(
+      // O Voltar do Android fecha primeiro o painel das fontes.
+      canPop: !(Device.isAndroid && open),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) page._closeDrawer();
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          body: LayoutBuilder(
-            builder: (context, c) {
-              // Filme: o fundo ocupa a janela. Série: sobra lugar para os episódios.
-              final hero = series ? (c.maxHeight * 0.62).clamp(420.0, 720.0) : c.maxHeight;
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  _SmoothPage(
-                    child: Stack(
-                      children: [
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: 0,
-                          height: hero,
-                          child: _DesktopBackdrop(url: meta?.background ?? page.widget.preview?.background),
-                        ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              constraints: BoxConstraints(minHeight: hero),
-                              alignment: Alignment.centerLeft,
-                              padding: const EdgeInsets.fromLTRB(_gutter, 88, _gutter, 32),
-                              // O histórico muda ao voltar do vídeo: "Assistir" vira "Continuar".
-                              child: ListenableBuilder(
-                                listenable: WatchHistory.instance,
-                                builder: (context, _) => _info(context),
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              open ? page._closeDrawer() : Navigator.of(context).maybePop(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            body: LayoutBuilder(
+              builder: (context, c) {
+                // Filme: o fundo ocupa a janela. Série: sobra lugar para os episódios.
+                final hero = series ? (c.maxHeight * 0.62).clamp(420.0, 720.0) : c.maxHeight;
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _SmoothPage(
+                      child: Stack(
+                        children: [
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            height: hero,
+                            child: _DesktopBackdrop(url: meta?.background ?? page.widget.preview?.background),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                constraints: BoxConstraints(minHeight: hero),
+                                alignment: Alignment.centerLeft,
+                                padding: EdgeInsets.fromLTRB(_gutter, 88 + top, _gutter, 32),
+                                // O histórico muda ao voltar do vídeo: "Assistir" vira "Continuar".
+                                child: ListenableBuilder(
+                                  listenable: WatchHistory.instance,
+                                  builder: (context, _) => _info(context),
+                                ),
                               ),
-                            ),
-                            if (series) _episodes(context, meta!),
-                          ],
-                        ),
-                      ],
+                              if (series) _episodes(context, meta!),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Positioned(
-                    top: 20,
-                    left: 20,
-                    child: IconButton(
-                      tooltip: 'Voltar (Esc)',
-                      onPressed: () => Navigator.of(context).maybePop(),
-                      icon: const Icon(Icons.arrow_back_rounded),
+                    Positioned(
+                      top: 20 + top,
+                      left: 20,
+                      child: IconButton(
+                        tooltip: 'Voltar (Esc)',
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      ),
                     ),
-                  ),
-                  _Drawer(
-                    open: open,
-                    width: math.min(480, c.maxWidth * 0.92),
-                    onClose: page._closeDrawer,
-                    builder: _sources,
-                  ),
-                ],
-              );
-            },
+                    _Drawer(
+                      open: open,
+                      width: math.min(480, c.maxWidth * 0.92),
+                      onClose: page._closeDrawer,
+                      builder: _sources,
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -252,7 +260,7 @@ class _DesktopDetail extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(28, 20, 16, 22),
+          padding: EdgeInsets.fromLTRB(28, 20 + MediaQuery.paddingOf(context).top, 16, 22),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

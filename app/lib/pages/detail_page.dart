@@ -543,7 +543,7 @@ class _DetailPageState extends State<DetailPage> {
   @override
   Widget build(BuildContext context) {
     if (isCompact(context)) return _MobileDetail(this);
-    if (!Device.isAndroid) return _DesktopDetail(this);
+    if (isWide(context)) return _DesktopDetail(this);
     final meta = _meta;
     final background = meta?.background ?? widget.preview?.background;
     // Com um episódio aberto, o botão é das fontes dele.

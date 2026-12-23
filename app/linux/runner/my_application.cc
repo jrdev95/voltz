@@ -40,6 +40,16 @@ static void my_application_activate(GApplication* application) {
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
+  // Desenha com o Skia, como no Windows (ver windows/runner/main.cpp): o
+  // Impeller, padrão desde o Flutter 3.47, deixou metade do banner preta e a
+  // rolagem lenta no Ubuntu do WSL. --impeller=sim liga, para comparar.
+  gboolean impeller = FALSE;
+  for (gchar** arg = self->dart_entrypoint_arguments;
+       arg != nullptr && *arg != nullptr; arg++) {
+    if (g_strcmp0(*arg, "--impeller=sim") == 0) impeller = TRUE;
+  }
+  fl_dart_project_set_enable_impeller(project, impeller);
+
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000

@@ -13,7 +13,7 @@ use trackerboost_engine::{OpenRequest, Opened};
 
 use crate::state::{
     engine, on_runtime, peer_cache, runtime, session_log, source_history, tracker_preset, updater,
-    TrackerPreset,
+    updater_with_list, TrackerPreset,
 };
 use trackerboost_probe::peer_cache::MAX_PEERS_PER_TORRENT;
 
@@ -83,7 +83,7 @@ pub async fn start_stream(
 ) -> anyhow::Result<String> {
     on_runtime(async move {
         let hash = InfoHash::parse(&info_hash)?.to_string();
-        let up = updater().await?;
+        let up = updater_with_list().await?;
         let max_added = match tracker_preset() {
             TrackerPreset::Light => 20,
             TrackerPreset::Balanced => 60,

@@ -27,6 +27,10 @@ part 'player_touch.dart';
 /// Mouse e teclado: botões simples numa linha só e menus pequenos.
 final bool _desktop = !Device.isAndroid;
 
+/// Cada botão abre só o seu menu, do tamanho do conteúdo. No celular deitado, que
+/// é baixo, e na TV, os menus são abas de um painel.
+final bool _smallMenus = _desktop || Device.isLarge;
+
 class PlayerHud extends ChangeNotifier {
   PlayerHud(this._prefs);
 
@@ -325,7 +329,7 @@ class _PlayerControlsState extends State<PlayerControls> {
 
   void _openPanel(_Panel panel) {
     // Na aparência da legenda, o botão Legendas também fecha.
-    if (_panel == panel || _desktop && _panel == _Panel.style && panel == _Panel.subtitles) {
+    if (_panel == panel || _smallMenus && _panel == _Panel.style && panel == _Panel.subtitles) {
       return _closePanel();
     }
     final viaKeys = !_focus.hasPrimaryFocus;
@@ -335,7 +339,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     if (viaKeys) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _panel == null) return;
-        _desktop ? _panelFocus.nextFocus() : _tabNodes[_panel]!.requestFocus();
+        _smallMenus ? _panelFocus.nextFocus() : _tabNodes[_panel]!.requestFocus();
       });
     }
   }
@@ -740,21 +744,23 @@ class _PlayerControlsState extends State<PlayerControls> {
                 ),
               // Painel lateral.
               Positioned(
-                top: phone ? 12 : null,
+                top: phone && !_smallMenus ? 12 : null,
                 bottom: phone
-                    ? 12 + safe.bottom
+                    ? (_smallMenus ? 104 : 12) + safe.bottom
                     : _desktop
                     ? 104
                     : 118, // acima da barra de tempo e dos botões
+                // No tablet e no emulador, os botões ficam embaixo à esquerda.
+                left: phone && _smallMenus ? 20 + safe.left : null,
                 right: phone
-                    ? 12 + safe.right
+                    ? (_smallMenus ? null : 12 + safe.right)
                     : Device.isTv
                     ? 32
                     : 20,
                 child: AnimatedSlide(
                   offset: _panel != null
                       ? Offset.zero
-                      : phone
+                      : phone && !_smallMenus
                       ? const Offset(0.06, 0)
                       : const Offset(0, 0.06),
                   duration: Motion.medium,
@@ -1561,7 +1567,7 @@ class _SidePanel extends StatelessWidget {
     // botões. No celular
     // deitado a tela é baixa: usa a altura toda.
     return ConstrainedBox(
-      constraints: Device.isPhone
+      constraints: Device.isPhone && !_smallMenus
           ? const BoxConstraints.tightFor(width: 360)
           : Device.isTv
           ? BoxConstraints(
@@ -1569,16 +1575,21 @@ class _SidePanel extends StatelessWidget {
               maxWidth: 380,
               maxHeight: MediaQuery.sizeOf(context).height - 118 - 64,
             )
-          : BoxConstraints(maxWidth: 320, minWidth: 320, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+          : BoxConstraints(
+              // Dedo: linhas e botões maiores.
+              maxWidth: _desktop ? 320 : 360,
+              minWidth: _desktop ? 320 : 360,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+            ),
       child: _Glass(
-        radius: _desktop ? 10 : 20,
+        radius: _smallMenus ? 10 : 20,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Computador: cada botão abre só o seu menu. A aparência da legenda é o
+            // Cada botão abre só o seu menu. A aparência da legenda é o
             // único que fica um nível abaixo.
-            if (_desktop) ...[
+            if (_smallMenus) ...[
               if (panel == _Panel.style)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
@@ -1641,75 +1652,93 @@ class _SidePanel extends StatelessWidget {
   Widget _body(BuildContext context) {
     switch (panel) {
       case _Panel.audio:
-        final current = player.state.track.audio;
-        final tracks = player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
-        return _OptionList(
-          empty: 'Este arquivo tem só uma faixa de áudio.',
-          options: [
-            for (final t in tracks)
-              _Option(
-                label: trackLabel(t.language, t.title, t.id),
-                selected: t.id == current.id,
-                onTap: () => player.setAudioTrack(t),
-              ),
-          ],
-          showEmptyWhen: tracks.length <= 1,
+        return _PlayingTrack(
+          player: player,
+          kind: 'audio',
+          builder: (context, playing) {
+            final current = currentTrack(player.state.track.audio.id, playing);
+            final tracks = player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+            return _OptionList(
+              empty: 'Este arquivo tem só uma faixa de áudio.',
+              options: [
+                for (final t in tracks)
+                  _Option.track(
+                    trackLabel(t.language, t.title, t.id),
+                    selected: t.id == current,
+                    onTap: () => player.setAudioTrack(t),
+                  ),
+              ],
+              showEmptyWhen: tracks.length <= 1,
+            );
+          },
         );
       case _Panel.subtitles:
-        final current = player.state.track.subtitle;
-        final tracks = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
-        return _OptionList(
-          empty: 'Este arquivo não tem legendas embutidas.',
-          showEmptyWhen: tracks.isEmpty,
-          options: [
-            _Option(
-              label: 'Sem legenda',
-              selected: current.id == 'no',
-              onTap: () => player.setSubtitleTrack(SubtitleTrack.no()),
-            ),
-            if (tracks.isNotEmpty)
-              _Option(
-                label: 'Automática',
-                hint: 'Português, se o arquivo tiver',
-                selected: current.id == 'auto',
-                onTap: () => player.setSubtitleTrack(SubtitleTrack.auto()),
-              ),
-            for (final t in tracks)
-              _Option(
-                label: trackLabel(t.language, t.title, t.id),
-                selected: t.id == current.id,
-                onTap: () => player.setSubtitleTrack(t),
-              ),
-          ],
-          footer: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (tracks.isNotEmpty && current.id != 'no')
-                _DelayControl(ms: subDelayMs, onChanged: onSubDelay),
-              if (_desktop)
-                FocusTile(
-                  radius: 8,
-                  padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-                  onTap: () => onTab(_Panel.style),
-                  builder: (_, c) => Row(
-                    children: [
-                      const Expanded(
-                        child: Text('Aparência', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                      ),
-                      Icon(Icons.chevron_right_rounded, size: 20, color: c.muted),
-                    ],
-                  ),
-                )
-              // TV: já existe a aba Estilo.
-              else if (!Device.isTv)
-                TextButton.icon(
-                  onPressed: () => onTab(_Panel.style),
-                  icon: const Icon(Icons.text_fields_rounded, size: 18),
-                  label: const Text('Aparência da legenda'),
+        return _PlayingTrack(
+          player: player,
+          kind: 'sub',
+          builder: (context, playing) {
+            final current = player.state.track.subtitle;
+            final tracks = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+            return _OptionList(
+              empty: 'Este arquivo não tem legendas embutidas.',
+              showEmptyWhen: tracks.isEmpty,
+              options: [
+                _Option(
+                  label: 'Sem legenda',
+                  selected: current.id == 'no',
+                  onTap: () => player.setSubtitleTrack(SubtitleTrack.no()),
                 ),
-            ],
-          ),
+                if (tracks.isNotEmpty)
+                  _Option(
+                    label: 'Automática',
+                    hint: switch (tracks.where((t) => current.id == 'auto' && t.id == playing).firstOrNull) {
+                      final t? => 'Agora: ${trackLabel(t.language, t.title, t.id).name}',
+                      null => 'Português, se o arquivo tiver',
+                    },
+                    selected: current.id == 'auto',
+                    onTap: () => player.setSubtitleTrack(SubtitleTrack.auto()),
+                  ),
+                for (final t in tracks)
+                  _Option.track(
+                    trackLabel(t.language, t.title, t.id),
+                    selected: t.id == current.id,
+                    onTap: () => player.setSubtitleTrack(t),
+                  ),
+              ],
+              footer: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (tracks.isNotEmpty && current.id != 'no')
+                    _DelayControl(ms: subDelayMs, onChanged: onSubDelay),
+                  if (_smallMenus)
+                    FocusTile(
+                      radius: 8,
+                      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                      onTap: () => onTab(_Panel.style),
+                      builder: (_, c) => Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Aparência',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                          Icon(Icons.chevron_right_rounded, size: 20, color: c.muted),
+                        ],
+                      ),
+                    )
+                  // TV: já existe a aba Estilo.
+                  else if (!Device.isTv)
+                    TextButton.icon(
+                      onPressed: () => onTab(_Panel.style),
+                      icon: const Icon(Icons.text_fields_rounded, size: 18),
+                      label: const Text('Aparência da legenda'),
+                    ),
+                ],
+              ),
+            );
+          },
         );
       case _Panel.style:
         return _StyleEditor(prefs: prefs, onPrefs: onPrefs);
@@ -1732,6 +1761,56 @@ class _SidePanel extends StatelessWidget {
         );
     }
   }
+}
+
+/// Qual faixa está tocando de verdade, segundo o mpv: no automático, o player só
+/// guarda "auto", e o menu ficaria sem nenhuma marcada.
+class _PlayingTrack extends StatefulWidget {
+  const _PlayingTrack({required this.player, required this.kind, required this.builder});
+
+  final Player player;
+
+  /// Nome no mpv: `audio` ou `sub`.
+  final String kind;
+  final Widget Function(BuildContext context, String? id) builder;
+
+  @override
+  State<_PlayingTrack> createState() => _PlayingTrackState();
+}
+
+class _PlayingTrackState extends State<_PlayingTrack> {
+  String? _id;
+  late final List<StreamSubscription<Object?>> _subs;
+
+  @override
+  void initState() {
+    super.initState();
+    final stream = widget.player.stream;
+    _subs = [stream.track.listen((_) => _read()), stream.tracks.listen((_) => _read())];
+    _read();
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    final mpv = widget.player.platform;
+    if (mpv is! NativePlayer) return;
+    try {
+      final id = await mpv.getProperty('current-tracks/${widget.kind}/id');
+      if (mounted) setState(() => _id = id.isEmpty ? null : id);
+    } catch (_) {
+      // Player fechando: o menu fecha junto.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _id);
 }
 
 class _Tab extends StatelessWidget {
@@ -1765,6 +1844,10 @@ class _Tab extends StatelessWidget {
 class _Option {
   const _Option({required this.label, required this.selected, required this.onTap, this.hint});
 
+  _Option.track(({String name, String? detail}) track, {required this.selected, required this.onTap})
+    : label = track.name,
+      hint = track.detail;
+
   final String label;
   final String? hint;
   final bool selected;
@@ -1789,7 +1872,7 @@ class _OptionList extends StatelessWidget {
           FocusTile(
             onTap: o.onTap,
             selected: o.selected,
-            radius: _desktop ? 8 : 12,
+            radius: _smallMenus ? 8 : 12,
             padding: EdgeInsets.symmetric(horizontal: 14, vertical: Device.isAndroid ? 14 : 10),
             builder: (context, c) => Row(
               children: [

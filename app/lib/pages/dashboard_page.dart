@@ -50,14 +50,14 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     final s = _summary;
-    final desktop = !Device.isAndroid && !isCompact(context);
+    final desktop = isWide(context);
     final ok = s.sessions - s.failed;
     return Scaffold(
       body: PageBody(
         maxWidth: desktop ? 800 : 1080,
         children: [
           PageHeader(
-            title: Device.isPhone || isCompact(context) ? 'Painel' : 'Estatísticas',
+            title: Device.isPhone && !desktop || isCompact(context) ? 'Painel' : 'Estatísticas',
             subtitle: s.sessions == 0
                 ? 'As estatísticas aparecem depois que você assistir algo'
                 : 'Últimas ${s.sessions} reproduções ${Device.here}',
@@ -289,9 +289,11 @@ class _SessionRow extends StatelessWidget {
         ),
       );
     }
-    if (!Device.isAndroid && !isCompact(context)) {
+    if (isWide(context)) {
       return Tooltip(
         message: tip,
+        triggerMode: Device.isPhone ? TooltipTriggerMode.tap : null,
+        showDuration: Device.isPhone ? const Duration(seconds: 6) : null,
         waitDuration: const Duration(milliseconds: 400),
         child: DeskRow(
           leading: CircleAvatar(radius: 4, backgroundColor: dot),

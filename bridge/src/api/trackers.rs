@@ -82,7 +82,10 @@ pub async fn update_trackers() -> anyhow::Result<TrackerStatus> {
     on_runtime(async {
         let up = updater().await?;
         match up.update_now().await {
-            Ok(_) | Err(UpdateError::AllSourcesFailed(_)) | Err(UpdateError::AlreadyRunning) => {
+            Ok(_) | Err(UpdateError::AllSourcesFailed(_)) => Ok(snapshot(&up)),
+            Err(UpdateError::AlreadyRunning) => {
+                // O laço de fundo chegou antes: mostra o resultado dele.
+                up.wait_running().await;
                 Ok(snapshot(&up))
             }
             Err(UpdateError::Io(e)) => Err(anyhow::anyhow!("erro ao salvar a lista: {e}")),

@@ -15,7 +15,7 @@ import 'tv_shelf.dart';
 /// Cartões deitados, com a imagem de fundo do título.
 double _wideWidth(BuildContext context) => isCompact(context)
     ? 240
-    : Device.isAndroid
+    : !isWide(context)
     ? 256
     : 304;
 double _wideHeight(BuildContext context) => _wideWidth(context) * 9 / 16;
@@ -82,7 +82,7 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
                                       ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                           ),
-                          if (entries.length > 5 && !Device.isAndroid) ...[
+                          if (entries.length > 5 && (!Device.isAndroid || isWide(context))) ...[
                             IconButton(
                               onPressed: () => _page(-1),
                               icon: const Icon(Icons.chevron_left_rounded),

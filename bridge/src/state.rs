@@ -114,11 +114,29 @@ pub(crate) async fn updater() -> anyhow::Result<Arc<TrackerUpdater>> {
     CELL.get_or_try_init(|| async {
         let store = Store::open(data_dir().join("trackers")).await?;
         let fetcher = HttpFetcher::new(Duration::from_secs(20), 1 << 20)?;
-        let up = Updater::load(Config::default(), fetcher, store).await?;
-        anyhow::Ok(Arc::new(up))
+        let up = Arc::new(Updater::load(Config::default(), fetcher, store).await?);
+        // Renova a lista sozinho enquanto o app estiver aberto. Nos testes não,
+        // para eles controlarem quando a rede é usada.
+        if !cfg!(test) {
+            let (alive, shutdown) = tokio::sync::watch::channel(false);
+            let background = up.clone();
+            tokio::spawn(async move {
+                background.run(shutdown).await;
+                drop(alive); // solto antes, encerraria o laço
+            });
+        }
+        anyhow::Ok(up)
     })
     .await
     .cloned()
+}
+
+/// O atualizador já com alguma lista, para medir e tocar: na primeira execução
+/// espera ela chegar, sem travar quem está sem internet.
+pub(crate) async fn updater_with_list() -> anyhow::Result<Arc<TrackerUpdater>> {
+    let up = updater().await?;
+    up.ensure_list(Duration::from_secs(8)).await;
+    Ok(up)
 }
 
 // ---------- Addons ----------
