@@ -1,9 +1,20 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+import 'package:media_kit/media_kit.dart';
 
 /// Logo do título enquanto o vídeo carrega: apagado e pulsando, vai ganhando
 /// cor da esquerda para a direita conforme o carregamento avança.
 class LoadingLogo extends StatefulWidget {
-  const LoadingLogo({super.key, required this.title, this.logo, required this.progress});
+  const LoadingLogo({
+    super.key,
+    required this.title,
+    this.logo,
+    required this.progress,
+    this.maxSize = const Size(520, 220),
+    this.fontSize = 54,
+  });
 
   final String title;
 
@@ -12,6 +23,10 @@ class LoadingLogo extends StatefulWidget {
 
   /// 0 a 1.
   final double progress;
+  final Size maxSize;
+
+  /// Do nome, quando não há logo.
+  final double fontSize;
 
   @override
   State<LoadingLogo> createState() => _LoadingLogoState();
@@ -29,24 +44,6 @@ class _LoadingLogoState extends State<LoadingLogo> with SingleTickerProviderStat
     super.dispose();
   }
 
-  Widget _logo() {
-    final text = Text(
-      widget.title,
-      textAlign: TextAlign.center,
-      maxLines: 3,
-      style: const TextStyle(color: Colors.white, fontSize: 54, fontWeight: FontWeight.w900, height: 1.05),
-    );
-    final logo = widget.logo;
-    if (logo == null) return text;
-    return Image.network(
-      logo,
-      fit: BoxFit.contain,
-      errorBuilder: (_, _, _) => text,
-      // Até a imagem chegar, fica o nome (sem "pular" de tamanho).
-      frameBuilder: (context, child, frame, sync) => frame == null && !sync ? text : child,
-    );
-  }
-
   static const _grayscale = ColorFilter.matrix([
     0.2126, 0.7152, 0.0722, 0, 0, //
     0.2126, 0.7152, 0.0722, 0, 0,
@@ -56,9 +53,9 @@ class _LoadingLogoState extends State<LoadingLogo> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    final logo = _logo();
+    final logo = _titleLogo(widget.title, widget.logo, widget.fontSize);
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 520, maxHeight: 220),
+      constraints: BoxConstraints.loose(widget.maxSize),
       child: TweenAnimationBuilder<double>(
         tween: Tween(end: widget.progress.clamp(0.0, 1.0)),
         duration: const Duration(milliseconds: 700),
@@ -99,4 +96,87 @@ class _ProgressClipper extends CustomClipper<Rect> {
 
   @override
   bool shouldReclip(_ProgressClipper old) => old.progress != progress;
+}
+
+/// Imagem do logo ou, sem ela, o nome em letras grandes.
+Widget _titleLogo(String title, String? logo, double fontSize) {
+  final text = Text(
+    title,
+    textAlign: TextAlign.center,
+    maxLines: 3,
+    style: TextStyle(color: Colors.white, fontSize: fontSize, fontWeight: FontWeight.w900, height: 1.05),
+  );
+  if (logo == null) return text;
+  return Image.network(
+    logo,
+    fit: BoxFit.contain,
+    errorBuilder: (_, _, _) => text,
+    // Até a imagem chegar, fica o nome (sem "pular" de tamanho).
+    frameBuilder: (context, child, frame, sync) => frame == null && !sync ? text : child,
+  );
+}
+
+/// O vídeo parou para carregar: o mesmo logo do carregamento inicial, menor e
+/// sobre a cena congelada, enchendo até o vídeo poder voltar.
+class BufferingLogo extends StatefulWidget {
+  const BufferingLogo({
+    super.key,
+    required this.title,
+    this.logo,
+    required this.player,
+    required this.visible,
+  });
+
+  final String title;
+  final String? logo;
+  final Player player;
+
+  /// O preenchimento já conta antes de o logo aparecer.
+  final bool visible;
+
+  @override
+  State<BufferingLogo> createState() => _BufferingLogoState();
+}
+
+class _BufferingLogoState extends State<BufferingLogo> {
+  late final StreamSubscription<double> _sub;
+
+  /// 0 a 1, só para a frente. Vem do mpv: quanto do necessário para voltar a
+  /// tocar já chegou.
+  double _progress = 0.03;
+
+  @override
+  void initState() {
+    super.initState();
+    // 100% aqui ainda é o valor de antes de o vídeo parar.
+    final now = widget.player.state.bufferingPercentage;
+    if (now < 100) _progress = math.max(_progress, now / 100);
+    _sub = widget.player.stream.bufferingPercentage.listen((v) {
+      if (v / 100 > _progress) setState(() => _progress = v / 100);
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: AnimatedOpacity(
+      opacity: widget.visible ? 1 : 0,
+      duration: const Duration(milliseconds: 300),
+      // Separado: pulsar não repinta os controles.
+      child: RepaintBoundary(
+        child: LoadingLogo(
+          title: widget.title,
+          logo: widget.logo,
+          progress: _progress,
+          maxSize: const Size(340, 130),
+          fontSize: 38,
+        ),
+      ),
+    ),
+  );
 }

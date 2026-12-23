@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'side_nav.dart' show accent;
 import 'voltz_mark.dart';
+import 'voltz_word.dart';
 
 /// Abertura do app: o V é traçado, o raio o corta num clarão, o nome aparece e a
 /// tela se abre. O app já carrega por baixo, então isto não atrasa nada.
@@ -21,8 +22,6 @@ class Intro extends StatefulWidget {
 }
 
 class _IntroState extends State<Intro> with TickerProviderStateMixin {
-  static const _name = 'Voltz Cine';
-
   late final _show = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
   late final _leave = AnimationController(vsync: this, duration: const Duration(milliseconds: 450));
   late final _open = CurvedAnimation(parent: _leave, curve: Curves.easeInOutCubic);
@@ -114,35 +113,10 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin {
     );
   }
 
-  Widget _wordmark() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        for (var i = 0; i < _name.length; i++)
-          Builder(
-            builder: (context) {
-              final t = _part(_show.value, 0.42 + i * 0.024, 0.66 + i * 0.024, Curves.easeOutCubic);
-              return Opacity(
-                opacity: t,
-                child: Transform.translate(
-                  offset: Offset(0, 18 * (1 - t)),
-                  child: Text(
-                    _name[i],
-                    style: TextStyle(
-                      fontSize: 46,
-                      fontWeight: i < 5 ? FontWeight.w800 : FontWeight.w400,
-                      letterSpacing: 0.5,
-                      height: 1.1,
-                      color: i < 5 ? Colors.white : accent,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-      ],
-    );
-  }
+  Widget _wordmark() => VoltzWordmark(
+    width: 300,
+    letterProgress: (i) => _part(_show.value, 0.42 + i * 0.024, 0.66 + i * 0.024, Curves.easeOutCubic),
+  );
 }
 
 /// Trecho [begin, end] da animação, de 0 a 1.

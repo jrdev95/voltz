@@ -4,6 +4,7 @@ import '../src/rust/api/settings.dart' as settings;
 import '../util/device.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
+import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 
 /// Painel: como as reproduções estão indo neste aparelho — quanto demora para
@@ -54,7 +55,7 @@ class _DashboardPageState extends State<DashboardPage> {
         maxWidth: 1080,
         children: [
           PageHeader(
-            title: Device.isAndroid || isCompact(context) ? 'Painel' : 'Estatísticas',
+            title: Device.isPhone || isCompact(context) ? 'Painel' : 'Estatísticas',
             subtitle: s.sessions == 0
                 ? 'As estatísticas aparecem depois que você assistir algo'
                 : 'Últimas ${s.sessions} reproduções ${Device.here}',
@@ -153,7 +154,7 @@ class _DashboardPageState extends State<DashboardPage> {
               icon: Icons.history_rounded,
               title: 'Últimas sessões',
               subtitle: Device.isTv
-                  ? null
+                  ? 'OK em uma mostra os detalhes.'
                   : Device.isPhone
                   ? 'Toque em uma para ver detalhes.'
                   : 'Passe o mouse para ver detalhes.',
@@ -194,58 +195,23 @@ class _Stat extends StatelessWidget {
     final muted = theme.colorScheme.onSurfaceVariant;
     final number = Text(value, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800));
     final about = Text(hint, style: theme.textTheme.bodySmall?.copyWith(color: muted));
-    if (isCompact(context) || !Device.isAndroid) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainer,
-          borderRadius: BorderRadius.circular(corner(20)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(height: 12),
-            // Número comprido encolhe em vez de quebrar a linha.
-            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: number),
-            const SizedBox(height: 4),
-            Text(label, style: theme.textTheme.labelLarge),
-            const SizedBox(height: 4),
-            about,
-          ],
-        ),
-      );
-    }
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+        borderRadius: BorderRadius.circular(corner(20)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(icon, color: color),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: theme.textTheme.labelLarge?.copyWith(color: muted)),
-                const SizedBox(height: 2),
-                number,
-                about,
-              ],
-            ),
-          ),
+          Icon(icon, color: color, size: 22),
+          const SizedBox(height: 12),
+          // Número comprido encolhe em vez de quebrar a linha.
+          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: number),
+          const SizedBox(height: 4),
+          Text(label, style: theme.textTheme.labelLarge),
+          const SizedBox(height: 4),
+          about,
         ],
       ),
     );
@@ -283,6 +249,28 @@ class _SessionRow extends StatelessWidget {
         : e.stalls == 0
         ? const Color(0xFF3DDC84)
         : const Color(0xFFFFB74D);
+    if (Device.isTv) {
+      return TvRow(
+        title: e.name,
+        about: chips.join(', '),
+        value: relativeTime(e.startedAt.toInt()),
+        leading: CircleAvatar(radius: 5, backgroundColor: dot),
+        onTap: () => showPanel<void>(
+          context: context,
+          builder: (context) => AppPanel(
+            title: Text(e.name),
+            content: Text(tip),
+            actions: [
+              FilledButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Fechar'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Tooltip(
       message: tip,
       triggerMode: Device.isPhone ? TooltipTriggerMode.tap : null,

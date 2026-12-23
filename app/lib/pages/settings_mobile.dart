@@ -178,37 +178,3 @@ class _MobileSettings extends StatelessWidget {
     );
   }
 }
-
-/// Pede um texto ou número num painel. `null` se a pessoa desistiu.
-Future<String?> _askText(
-  BuildContext context, {
-  required String title,
-  required String label,
-  String? help,
-  required String initial,
-  bool number = false,
-}) {
-  var text = initial;
-  return showPanel<String>(
-    context: context,
-    builder: (context) => AppPanel(
-      title: Text(title),
-      content: Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: TextFormField(
-          initialValue: initial,
-          autofocus: true,
-          keyboardType: number ? TextInputType.number : TextInputType.text,
-          inputFormatters: [if (number) FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(labelText: label, helperText: help, helperMaxLines: 2),
-          onChanged: (v) => text = v,
-          onFieldSubmitted: (v) => Navigator.pop(context, v.trim()),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-        FilledButton(onPressed: () => Navigator.pop(context, text.trim()), child: const Text('Salvar')),
-      ],
-    ),
-  );
-}

@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import '../src/rust/api/addons.dart' as api;
 import '../util/device.dart';
 import '../widgets/common.dart';
+import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 
 part 'addons_mobile.dart';
+part 'addons_tv.dart';
 
 /// Instalar, ordenar e remover addons.
 class AddonsPage extends StatefulWidget {
@@ -116,6 +118,11 @@ class _AddonsPageState extends State<AddonsPage> {
   /// Celular: painel com o endereço do addon. Se a instalação falhar, o que foi
   /// digitado continua lá na próxima vez.
   Future<void> _askUrl() async {
+    // Sem endereço não há o que instalar: o painel continua aberto.
+    void confirm(BuildContext context) {
+      if (_controller.text.trim().isNotEmpty) Navigator.pop(context, true);
+    }
+
     final ok = await showPanel<bool>(
       context: context,
       builder: (context) => AppPanel(
@@ -125,30 +132,34 @@ class _AddonsPageState extends State<AddonsPage> {
           children: [
             const Text('Cole o endereço do addon. São os mesmos usados no Stremio.'),
             const SizedBox(height: 16),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              autocorrect: false,
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                hintText: 'https://…/manifest.json',
-                suffixIcon: IconButton(
-                  tooltip: 'Colar',
-                  onPressed: () async {
-                    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
-                    if (text != null && text.isNotEmpty) _controller.text = text;
-                  },
-                  icon: const Icon(Icons.content_paste_rounded),
+            TvFieldKeys(
+              isEmpty: () => _controller.text.isEmpty,
+              child: TextField(
+                controller: _controller,
+                autofocus: true,
+                autocorrect: false,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.done,
+                decoration: InputDecoration(
+                  hintText: 'https://…/manifest.json',
+                  suffixIcon: IconButton(
+                    tooltip: 'Colar',
+                    onPressed: () async {
+                      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+                      if (text != null && text.isNotEmpty) _controller.text = text;
+                    },
+                    icon: const Icon(Icons.content_paste_rounded),
+                  ),
                 ),
+                onEditingComplete: () {}, // continua no campo se não fechar
+                onSubmitted: (_) => confirm(context),
               ),
-              onSubmitted: (_) => Navigator.pop(context, true),
             ),
           ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Instalar')),
+          FilledButton(onPressed: () => confirm(context), child: const Text('Instalar')),
         ],
       ),
     );
@@ -210,6 +221,7 @@ class _AddonsPageState extends State<AddonsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (Device.isTv) return _TvAddons(this);
     if (isCompact(context)) return _MobileAddons(this);
     final addons = _addons;
     return Scaffold(

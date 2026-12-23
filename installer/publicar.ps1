@@ -102,5 +102,21 @@ try {
     if (-not $published) { [IO.File]::WriteAllText($pubspec, $old, $utf8) }
     throw
 }
+
+# O GitHub pode levar uns minutos para apontar a versão nova como a mais
+# recente. Até lá, os apps respondem que já estão atualizados.
+Write-Host 'Esperando o GitHub mostrar a versão nova aos apps...'
+$visible = $false
+foreach ($i in 1..30) {
+    try {
+        $r = Invoke-WebRequest "https://github.com/$repo/releases/latest/download/update.json" -UseBasicParsing -TimeoutSec 15
+        $text = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { $r.Content }
+        if (($text | ConvertFrom-Json).version -eq $Versao) { $visible = $true; break }
+    } catch {
+        # Ainda não respondeu: tenta de novo.
+    }
+    Start-Sleep -Seconds 10
+}
+if (-not $visible) { Write-Host 'Ainda não apareceu. Está publicado; tente atualizar os apps daqui a alguns minutos.' -ForegroundColor Yellow }
 Write-Host ''
 Write-Host "Voltz Cine $Versao publicado: https://github.com/$repo/releases/tag/$tag" -ForegroundColor Green

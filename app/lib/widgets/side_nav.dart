@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../util/device.dart';
 import 'common.dart';
 import 'pressable.dart';
 import 'voltz_mark.dart';
@@ -16,7 +15,7 @@ class NavItem {
 /// da interface é neutro, para as capas serem a cor da tela.
 const accent = Color(0xFFFFDB6B);
 
-/// Barra lateral da TV e do celular deitado: fina e transparente, por cima do conteúdo (na tela inicial o
+/// Barra lateral do celular deitado: fina e transparente, por cima do conteúdo (na tela inicial o
 /// destaque passa por trás). Só ícones; o nome aparece ao lado ao passar o
 /// mouse. A aba ativa fica com o ícone aceso e uma marca fina à esquerda.
 class SideNav extends StatelessWidget {
@@ -117,9 +116,7 @@ class _RailItemState extends State<_RailItem> {
                 height: 48,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.white.withValues(
-                    alpha: _hover ? (Device.isTv ? 0.22 : (selected ? 0 : 0.08)) : 0,
-                  ),
+                  color: Colors.white.withValues(alpha: _hover && !selected ? 0.08 : 0),
                 ),
                 child: AnimatedScale(
                   scale: lit ? 1.08 : 1,

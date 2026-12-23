@@ -15,6 +15,7 @@ class Pressable extends StatefulWidget {
     this.onLongPress,
     this.onHighlight,
     this.focusNode,
+    this.autofocus = false,
     this.behavior,
     required this.child,
   });
@@ -26,6 +27,7 @@ class Pressable extends StatefulWidget {
   final VoidCallback? onLongPress;
   final ValueChanged<bool>? onHighlight;
   final FocusNode? focusNode;
+  final bool autofocus;
   final HitTestBehavior? behavior;
   final Widget child;
 
@@ -55,13 +57,10 @@ class _PressableState extends State<Pressable> {
     }
   }
 
-  static bool _isOk(LogicalKeyboardKey k) =>
-      k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.enter || k == LogicalKeyboardKey.gameButtonA;
-
   /// Só quando existe ação de segurar: decide entre toque e toque longo ao
   /// soltar a tecla.
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
-    if (widget.onLongPress == null || !_isOk(e.logicalKey)) return KeyEventResult.ignored;
+    if (widget.onLongPress == null || !isOkKey(e.logicalKey)) return KeyEventResult.ignored;
     if (e is KeyDownEvent) {
       _keyHeld = true;
       _longFired = false;
@@ -87,6 +86,7 @@ class _PressableState extends State<Pressable> {
       child: FocusableActionDetector(
         enabled: widget.onTap != null,
         focusNode: widget.focusNode,
+        autofocus: widget.autofocus,
         mouseCursor: SystemMouseCursors.click,
         onShowHoverHighlight: (v) {
           _hovered = v;

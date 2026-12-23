@@ -68,6 +68,8 @@ class _PlayerPageState extends State<PlayerPage> {
   double _progress = 0.03;
   bool _videoShown = false;
   bool _resumeChecked = false;
+  Duration? _resumeAt; // ponto de onde o vídeo continua
+  bool _inHistory = false;
   final _subs = <StreamSubscription<Object?>>[];
   Timer? _saveTimer;
   Timer? _decoderTimer;
@@ -215,13 +217,18 @@ class _PlayerPageState extends State<PlayerPage> {
     _subs.add(stream.duration.listen((_) => _maybeResume()));
     _subs.add(
       stream.position.listen((pos) {
-        if (!_videoShown && pos > Duration.zero && !_player.state.buffering) {
+        if (!_videoShown && pos > Duration.zero && !_player.state.buffering && !_beforeResume(pos)) {
           _metrics?.markFirstFrame();
           setState(() {
             _progress = 1;
             _videoShown = true;
           });
           _watchDecoder();
+        }
+        // Entra no "Continuar assistindo" na hora, sem esperar o próximo salvamento.
+        if (!_inHistory && (_metrics?.watched ?? Duration.zero) >= WatchHistory.minWatched) {
+          _inHistory = true;
+          _saveProgress();
         }
       }),
     );
@@ -270,9 +277,18 @@ class _PlayerPageState extends State<PlayerPage> {
     if (_resumeChecked || target == null || duration <= Duration.zero) return;
     _resumeChecked = true;
     final pos = WatchHistory.instance.resumePosition(target.videoId);
-    if (pos != null && pos >= WatchHistory.minPosition && pos < duration * WatchHistory.finishedAt) {
+    if (pos != null && pos >= WatchHistory.minWatched && pos < duration * WatchHistory.finishedAt) {
+      _resumeAt = pos;
       _player.seek(pos);
     }
+  }
+
+  /// Ainda no começo, a caminho do ponto de retomada: a tela de carregamento
+  /// fica, para não mostrar 0:00, sumir e carregar de novo. Se o arquivo não
+  /// deixa pular, o vídeo segue do início e a tela sai depois de 3 s.
+  bool _beforeResume(Duration pos) {
+    final at = _resumeAt;
+    return at != null && at > const Duration(seconds: 20) && pos < const Duration(seconds: 3);
   }
 
   void _saveProgress() {
@@ -399,6 +415,8 @@ class _PlayerPageState extends State<PlayerPage> {
         hud: _hud,
         title: title,
         subtitle: subtitle,
+        logoTitle: widget.target?.name ?? widget.title,
+        logo: widget.logo,
         onBack: _back,
         onPrefs: _applyPrefs,
         onPlayNext: _playNext,

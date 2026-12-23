@@ -366,7 +366,10 @@ class PageHeader extends StatelessWidget {
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 24, 0, 24),
+      // TV: alinhado com o texto das linhas, que têm margem própria.
+      padding: Device.isTv
+          ? const EdgeInsets.fromLTRB(16, 16, 0, 20)
+          : const EdgeInsets.symmetric(vertical: 24),
       child: Row(
         children: [
           Expanded(
@@ -528,8 +531,8 @@ class _PageBodyState extends State<PageBody> {
     return Stack(
       children: [
         Align(
-          // Computador: alinhado com o menu.
-          alignment: Device.isAndroid ? Alignment.topCenter : Alignment.topLeft,
+          // Computador e TV: alinhado com o menu.
+          alignment: Device.isPhone ? Alignment.topCenter : Alignment.topLeft,
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: widget.maxWidth),
             child: NotificationListener<ScrollNotification>(
@@ -538,6 +541,8 @@ class _PageBodyState extends State<PageBody> {
                 // Soma a barra de status do celular (zero no computador).
                 padding: isCompact(context)
                     ? EdgeInsets.fromLTRB(16, 8 + MediaQuery.paddingOf(context).top, 16, 32)
+                    : Device.isTv
+                    ? const EdgeInsets.fromLTRB(32, 0, 48, 40)
                     : EdgeInsets.fromLTRB(48, 8 + MediaQuery.paddingOf(context).top, 48, 48),
                 children: widget.children,
               ),

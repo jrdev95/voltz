@@ -8,6 +8,10 @@ import '../util/device.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
 import '../util/app_error.dart';
+import '../widgets/focus_tile.dart';
+import '../widgets/panel.dart';
+
+part 'trackers_tv.dart';
 
 /// Status da lista de trackers e trackers/listas personalizados.
 /// Todos os números vêm do core em Rust.
@@ -79,6 +83,7 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (Device.isTv) return _TvTrackers(this);
     final status = _status;
     final lastSuccess = status?.lastSuccess?.toInt();
     return Scaffold(

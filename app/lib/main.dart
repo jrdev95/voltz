@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -24,6 +24,7 @@ import 'widgets/intro.dart';
 import 'widgets/search_field.dart';
 import 'widgets/side_nav.dart';
 import 'widgets/top_nav.dart';
+import 'widgets/tv_nav.dart';
 
 Future<void> main(List<String> args) async {
   PacedBinding.ensureInitialized();
@@ -209,18 +210,47 @@ ThemeData _theme() {
   );
 }
 
-/// Contorno branco no botão em foco: na TV, a única pista de onde se está.
+/// TV: vista do sofá e usada só com o controle. O botão em foco fica branco com
+/// texto escuro, e nenhum outro (ver [FocusTile]).
 ThemeData _tvTheme(ThemeData base) {
-  final ring = WidgetStateProperty.resolveWith<BorderSide?>(
-    (s) => s.contains(WidgetState.focused) ? const BorderSide(color: Colors.white, width: 2.5) : null,
-  );
-  ButtonStyle withRing(ButtonStyle? s) => ButtonStyle(side: ring).merge(s?.copyWith(side: ring));
+  ButtonStyle tv(ButtonStyle? style, Color rest) {
+    final fg = WidgetStateProperty.resolveWith<Color?>(
+      (s) => s.contains(WidgetState.focused)
+          ? _background
+          : s.contains(WidgetState.disabled)
+          ? Colors.white38
+          : Colors.white,
+    );
+    return ButtonStyle(
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.focused)
+            ? Colors.white
+            : s.contains(WidgetState.selected)
+            ? Colors.white.withValues(alpha: 0.24)
+            : rest,
+      ),
+      foregroundColor: fg,
+      iconColor: fg,
+      overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      // Um botão branco sozinho parece só um botão comum: o anel afastado em
+      // volta é que diz que o controle está nele.
+      side: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.focused)
+            ? const BorderSide(color: Colors.white, width: 2.5, strokeAlign: 5)
+            : style?.side?.resolve(s),
+      ),
+    ).merge(style);
+  }
+
+  final filled = Colors.white.withValues(alpha: 0.16);
   return base.copyWith(
-    focusColor: Colors.white.withValues(alpha: 0.24),
-    filledButtonTheme: FilledButtonThemeData(style: withRing(base.filledButtonTheme.style)),
-    outlinedButtonTheme: OutlinedButtonThemeData(style: withRing(base.outlinedButtonTheme.style)),
-    textButtonTheme: TextButtonThemeData(style: withRing(base.textButtonTheme.style)),
-    iconButtonTheme: IconButtonThemeData(style: withRing(base.iconButtonTheme.style)),
+    focusColor: Colors.white.withValues(alpha: 0.3),
+    filledButtonTheme: FilledButtonThemeData(style: tv(base.filledButtonTheme.style, filled)),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: tv(base.outlinedButtonTheme.style, Colors.transparent),
+    ),
+    textButtonTheme: TextButtonThemeData(style: tv(base.textButtonTheme.style, Colors.transparent)),
+    iconButtonTheme: IconButtonThemeData(style: tv(base.iconButtonTheme.style, Colors.transparent)),
   );
 }
 
@@ -257,7 +287,10 @@ class VoltzApp extends StatelessWidget {
                 },
                 child: Theme(
                   data: _tvTheme(Theme.of(context)),
-                  child: FocusTraversalGroup(policy: _tvTraversal, child: child!),
+                  child: FocusTraversalGroup(
+                    policy: _tvTraversal,
+                    child: OkOnce(child: child!),
+                  ),
                 ),
               ),
       ),
@@ -266,7 +299,7 @@ class VoltzApp extends StatelessWidget {
   }
 }
 
-/// As áreas do app: menu no topo no computador; barra lateral na TV e no celular deitado;
+/// As áreas do app: menu no topo no computador e na TV; barra lateral no celular deitado;
 /// menu embaixo no celular em pé.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -282,6 +315,13 @@ const _navItems = [
   NavItem(Icons.insights_outlined, Icons.insights_rounded, 'Painel'),
   NavItem(Icons.settings_outlined, Icons.settings_rounded, 'Ajustes'),
 ];
+// TV: Trackers e Estatísticas moram em Ajustes, e a busca é uma barra no menu.
+const _tvItems = [
+  NavItem(Icons.home_outlined, Icons.home_rounded, 'Início'),
+  NavItem(Icons.extension_outlined, Icons.extension_rounded, 'Addons'),
+  NavItem(Icons.settings_outlined, Icons.settings_rounded, 'Ajustes'),
+];
+const _tvTabs = [0, 1, _settingsTab];
 const _dashboardTab = 3;
 const _settingsTab = 4;
 
@@ -301,6 +341,7 @@ class _AppShellState extends State<AppShell> {
     _updates.dispose();
     _search.dispose();
     _homeScrolled.dispose();
+    _tvScrolled.dispose();
     super.dispose();
   }
 
@@ -325,6 +366,57 @@ class _AppShellState extends State<AppShell> {
   final _search = TextEditingController();
   final _homeScrolled = ValueNotifier(false);
   static final _solid = ValueNotifier(true);
+
+  final _tvNav = GlobalKey<TvNavState>();
+  final _tvScrolled = ValueNotifier(false);
+
+  /// TV: o menu some quando a lista principal do Início (ou da busca) rola.
+  bool _onHomeMetrics(ScrollMetrics m, int depth) {
+    if (depth == 0 && m.axis == Axis.vertical) _tvScrolled.value = m.pixels > 40;
+    return false;
+  }
+
+  Future<void> _onTvSelect(int i) async {
+    final tab = _tvTabs[i];
+    if (tab == 0) _home.currentState?.goTop();
+    _select(tab);
+    // A tela nova precisa existir antes de receber o foco.
+    // No Início, a volta ao topo também.
+    await Future<void>.delayed(tab > 0 ? const Duration(milliseconds: 120) : Motion.slow);
+    if (mounted) _tvNav.currentState?.leave();
+  }
+
+  void _onTvTyping(String text) {
+    if (_index != 0 && text.isNotEmpty) _select(0);
+    _home.currentState?.onTyping(text);
+  }
+
+  /// Com os resultados na tela, o foco desce para eles.
+  Future<void> _onTvSearch(String text) async {
+    if (_index != 0) _select(0);
+    await _home.currentState?.submit(text);
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (mounted && (_home.currentState?.searching ?? false)) _tvNav.currentState?.leave();
+  }
+
+  /// Voltar na TV: fecha o teclado, sai da busca, vai ao Início, abre o menu e só então fecha.
+  void _onTvBack() {
+    final nav = _tvNav.currentState;
+    if (nav?.stopEditing() ?? false) return;
+    if (_index != 0) {
+      _select(0);
+      // O menu precisa saber da aba nova antes de receber o foco.
+      WidgetsBinding.instance.addPostFrameCallback((_) => nav?.focus());
+    } else if (_home.currentState?.searching ?? false) {
+      _home.currentState!.clearSearch();
+      nav?.focus();
+    } else if (nav != null && !nav.focused) {
+      _home.currentState?.goTop();
+      nav.focus();
+    } else {
+      SystemNavigator.pop();
+    }
+  }
 
   Widget _topNav() {
     return TopNav(
@@ -374,12 +466,21 @@ class _AppShellState extends State<AppShell> {
       _visited.add(_settingsTab);
     }
     final pages = [
-      HomePage(
-        key: _home,
-        search: Device.isAndroid ? null : _search,
-        scrolled: Device.isAndroid ? null : _homeScrolled,
-        showTopBar: compact || Device.isAndroid,
-      ),
+      if (Device.isTv)
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (n) => _onHomeMetrics(n.metrics, n.depth),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (n) => _onHomeMetrics(n.metrics, n.depth),
+            child: HomePage(key: _home, search: _search, showTopBar: false),
+          ),
+        )
+      else
+        HomePage(
+          key: _home,
+          search: Device.isAndroid ? null : _search,
+          scrolled: Device.isAndroid ? null : _homeScrolled,
+          showTopBar: compact || Device.isPhone,
+        ),
       AddonsPage(
         onChanged: () => setState(() {
           _home = GlobalKey();
@@ -388,7 +489,7 @@ class _AppShellState extends State<AppShell> {
       ),
       const TrackerStatusPage(),
       DashboardPage(key: ValueKey(_dashboardRevision)),
-      const SettingsPage(),
+      SettingsPage(onReloadCatalogs: Device.isTv ? () => _home.currentState?.refresh() : null),
     ];
     final body = Stack(
       fit: StackFit.expand,
@@ -416,6 +517,8 @@ class _AppShellState extends State<AppShell> {
                         : Padding(
                             padding: desktop
                                 ? const EdgeInsets.only(top: TopNav.height)
+                                : Device.isTv
+                                ? const EdgeInsets.only(top: TvNav.height)
                                 : const EdgeInsets.only(left: SideNav.width),
                             child: pages[i],
                           ),
@@ -425,6 +528,31 @@ class _AppShellState extends State<AppShell> {
             ),
         if (desktop)
           Positioned(left: 0, right: 0, top: 0, child: _topNav())
+        else if (Device.isTv)
+          Positioned(
+            left: 0,
+            top: 0,
+            right: 0,
+            child: ValueListenableBuilder(
+              valueListenable: _tvScrolled,
+              builder: (context, scrolled, _) => TvNav(
+                key: _tvNav,
+                items: _tvItems,
+                selected: _tvTabs.indexOf(_index),
+                hidden: _index == 0 && scrolled,
+                search: _search,
+                onTyping: _onTvTyping,
+                onSubmit: _onTvSearch,
+                onSelect: _onTvSelect,
+                onLeave: () {
+                  if (_index == 0) return _home.currentState?.enterFromMenu() ?? false;
+                  final sections = _index == _settingsTab ? tvSections.currentState : null;
+                  sections?.selectedNode.requestFocus();
+                  return sections != null;
+                },
+              ),
+            ),
+          )
         else if (!compact)
           Positioned(
             left: 0,
@@ -434,27 +562,33 @@ class _AppShellState extends State<AppShell> {
           ),
       ],
     );
-    return Scaffold(
-      // Celular deitado: não deixa o recorte da câmera cobrir o menu.
-      body: SafeArea(top: false, bottom: false, child: body),
-      bottomNavigationBar: !compact
-          ? null
-          : NavigationBar(
-              height: 64,
-              backgroundColor: const Color(0xFF1A1A1A),
-              surfaceTintColor: Colors.transparent,
-              indicatorColor: Colors.white.withValues(alpha: 0.14),
-              selectedIndex: _index,
-              onDestinationSelected: _select,
-              destinations: [
-                for (final item in _navItems)
-                  NavigationDestination(
-                    icon: Icon(item.icon, color: Colors.white60),
-                    selectedIcon: Icon(item.selectedIcon, color: Colors.white),
-                    label: item.label,
-                  ),
-              ],
-            ),
+    return PopScope(
+      canPop: !Device.isTv,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onTvBack();
+      },
+      child: Scaffold(
+        // Celular deitado: não deixa o recorte da câmera cobrir o menu.
+        body: SafeArea(top: false, bottom: false, child: body),
+        bottomNavigationBar: !compact
+            ? null
+            : NavigationBar(
+                height: 64,
+                backgroundColor: const Color(0xFF1A1A1A),
+                surfaceTintColor: Colors.transparent,
+                indicatorColor: Colors.white.withValues(alpha: 0.14),
+                selectedIndex: _index,
+                onDestinationSelected: _select,
+                destinations: [
+                  for (final item in _navItems)
+                    NavigationDestination(
+                      icon: Icon(item.icon, color: Colors.white60),
+                      selectedIcon: Icon(item.selectedIcon, color: Colors.white),
+                      label: item.label,
+                    ),
+                ],
+              ),
+      ),
     );
   }
 }

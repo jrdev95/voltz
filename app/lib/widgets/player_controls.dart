@@ -14,6 +14,8 @@ import '../src/rust/api/player.dart' as engine;
 import '../util/device.dart';
 import '../util/tv.dart';
 import 'common.dart';
+import 'focus_tile.dart';
+import 'loading_logo.dart';
 import 'pressable.dart';
 import 'side_nav.dart' show accent;
 
@@ -92,6 +94,8 @@ class PlayerControls extends StatefulWidget {
     required this.hud,
     required this.title,
     this.subtitle,
+    required this.logoTitle,
+    this.logo,
     required this.onBack,
     required this.onPrefs,
     required this.onPlayNext,
@@ -102,6 +106,10 @@ class PlayerControls extends StatefulWidget {
   final PlayerHud hud;
   final String title;
   final String? subtitle;
+
+  /// Nome (e imagem) do título, que pulsa quando o vídeo para para carregar.
+  final String logoTitle;
+  final String? logo;
   final VoidCallback onBack;
   final ValueChanged<VideoPrefs> onPrefs;
 
@@ -123,6 +131,7 @@ class _PlayerControlsState extends State<PlayerControls> {
   final _focus = FocusNode(skipTraversal: true);
   final _playFocus = FocusNode();
   final _panelFocus = FocusScopeNode();
+  final _tabNodes = {for (final p in _Panel.values) p: FocusNode()};
   final _nextFocus = FocusNode();
   final _subs = <StreamSubscription<Object?>>[];
   Timer? _hideTimer;
@@ -134,6 +143,22 @@ class _PlayerControlsState extends State<PlayerControls> {
   Duration _buffer = Duration.zero;
   bool _playing = false;
   bool _buffering = true;
+
+  // Parado para carregar há um instante: mostra o logo. Paradas curtas (avançar
+  // 10 s, por exemplo) não chegam aqui, para nada piscar.
+  bool _stalled = false;
+  Timer? _stallTimer;
+
+  void _checkStall() {
+    if (!_buffering || !_playing) {
+      _stallTimer?.cancel();
+      _stallTimer = null;
+      _stalled = false;
+    } else {
+      _stallTimer ??= Timer(const Duration(milliseconds: 400), () => setState(() => _stalled = true));
+    }
+  }
+
   double _volume = 100;
   double _volumeBeforeMute = 100;
 
@@ -164,6 +189,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     _buffer = st.buffer;
     _playing = st.playing;
     _buffering = st.buffering;
+    _checkStall();
     _volume = st.volume;
     final s = _p.stream;
     _subs
@@ -178,10 +204,16 @@ class _PlayerControlsState extends State<PlayerControls> {
       ..add(
         s.playing.listen((v) {
           setState(() => _playing = v);
+          _checkStall();
           _wake();
         }),
       )
-      ..add(s.buffering.listen((v) => setState(() => _buffering = v)))
+      ..add(
+        s.buffering.listen((v) {
+          setState(() => _buffering = v);
+          _checkStall();
+        }),
+      )
       ..add(s.volume.listen((v) => setState(() => _volume = v)))
       ..add(s.tracks.listen((_) => setState(() {})))
       ..add(s.track.listen((_) => setState(() {})))
@@ -205,9 +237,13 @@ class _PlayerControlsState extends State<PlayerControls> {
     widget.hud.removeListener(_onHud);
     _hideTimer?.cancel();
     _countdownTimer?.cancel();
+    _stallTimer?.cancel();
     _focus.dispose();
     _playFocus.dispose();
     _panelFocus.dispose();
+    for (final n in _tabNodes.values) {
+      n.dispose();
+    }
     _nextFocus.dispose();
     super.dispose();
   }
@@ -292,7 +328,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     // Aberto pelo teclado/controle: o foco entra no painel.
     if (viaKeys) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _panel != null) _panelFocus.nextFocus();
+        if (mounted && _panel != null) _tabNodes[_panel]!.requestFocus();
       });
     }
   }
@@ -541,14 +577,6 @@ class _PlayerControlsState extends State<PlayerControls> {
                   }
                 },
               ),
-              if (_buffering && _playing)
-                Center(
-                  child: SizedBox.square(
-                    // No celular vira um anel em volta do botão do meio.
-                    dimension: phone ? 88 : 56,
-                    child: const CircularProgressIndicator(strokeWidth: 3, color: Colors.white70),
-                  ),
-                ),
               Align(
                 alignment: Alignment(_feedbackSide, 0),
                 child: _Feedback(key: ValueKey(_feedbackId), icon: _feedback),
@@ -690,11 +718,25 @@ class _PlayerControlsState extends State<PlayerControls> {
                   ),
                 ),
               ],
+              // Por cima dos botões e do escurecido deles, sempre no mesmo lugar.
+              if (_buffering && _playing)
+                Center(
+                  child: BufferingLogo(
+                    title: widget.logoTitle,
+                    logo: widget.logo,
+                    player: _p,
+                    visible: _stalled,
+                  ),
+                ),
               // Painel lateral.
               Positioned(
                 top: phone ? 12 : null,
-                bottom: phone ? 12 + safe.bottom : 118,
-                right: phone ? 12 + safe.right : 20,
+                bottom: phone ? 12 + safe.bottom : 118, // acima da barra de tempo e dos botões
+                right: phone
+                    ? 12 + safe.right
+                    : Device.isTv
+                    ? 32
+                    : 20,
                 child: AnimatedSlide(
                   offset: _panel != null
                       ? Offset.zero
@@ -717,6 +759,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                             player: _p,
                             prefs: hud.prefs,
                             onPrefs: _setPrefs,
+                            tabNodes: _tabNodes,
                             onTab: (p) => setState(() => _panel = p),
                             onClose: _closePanel,
                             subDelayMs: _subDelayMs,
@@ -810,32 +853,36 @@ class _PlayerControlsState extends State<PlayerControls> {
             padding: side.copyWith(left: 8 + safe.left, top: 8 + safe.top),
           ),
         ),
+        // Carregando, o meio da tela é do logo.
         Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 40,
-            children: [
-              _RoundButton(
-                icon: Icons.replay_10_rounded,
-                tooltip: 'Voltar 10 s',
-                size: 60,
-                onPressed: () => _seekBy(-10),
-              ),
-              _RoundButton(
-                icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                tooltip: _playing ? 'Pausar' : 'Tocar',
-                size: 72,
-                filled: true,
-                focusNode: _playFocus,
-                onPressed: _togglePlay,
-              ),
-              _RoundButton(
-                icon: Icons.forward_10_rounded,
-                tooltip: 'Avançar 10 s',
-                size: 60,
-                onPressed: () => _seekBy(10),
-              ),
-            ],
+          child: _Fade(
+            visible: !_stalled,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 40,
+              children: [
+                _RoundButton(
+                  icon: Icons.replay_10_rounded,
+                  tooltip: 'Voltar 10 s',
+                  size: 60,
+                  onPressed: () => _seekBy(-10),
+                ),
+                _RoundButton(
+                  icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  tooltip: _playing ? 'Pausar' : 'Tocar',
+                  size: 72,
+                  filled: true,
+                  focusNode: _playFocus,
+                  onPressed: _togglePlay,
+                ),
+                _RoundButton(
+                  icon: Icons.forward_10_rounded,
+                  tooltip: 'Avançar 10 s',
+                  size: 60,
+                  onPressed: () => _seekBy(10),
+                ),
+              ],
+            ),
           ),
         ),
         Positioned(
@@ -1083,12 +1130,16 @@ class _RoundButtonState extends State<_RoundButton> {
 
   @override
   Widget build(BuildContext context) {
-    final bg = widget.filled
+    final tvFocus = Device.isTv && _hover;
+    final bg = tvFocus
         ? Colors.white
+        : widget.filled
+        ? (Device.isTv ? Colors.white.withValues(alpha: 0.2) : Colors.white)
         : widget.active
         ? Colors.white.withValues(alpha: 0.24)
         : Colors.white.withValues(alpha: _hover ? 0.14 : 0);
-    final fg = widget.filled ? Colors.black : (widget.active ? Colors.white : Colors.white);
+    // Na TV só o botão em foco é branco.
+    final fg = tvFocus || (widget.filled && !Device.isTv) ? Colors.black : Colors.white;
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 500),
@@ -1103,7 +1154,6 @@ class _RoundButtonState extends State<_RoundButton> {
             duration: Motion.fast,
             width: widget.size,
             height: widget.size,
-            foregroundDecoration: tvRing(_hover, widget.size / 2),
             decoration: BoxDecoration(shape: BoxShape.circle, color: bg),
             child: widget.busy
                 ? const Padding(
@@ -1375,6 +1425,7 @@ class _SidePanel extends StatelessWidget {
     required this.player,
     required this.prefs,
     required this.onPrefs,
+    required this.tabNodes,
     required this.onTab,
     required this.onClose,
     required this.subDelayMs,
@@ -1387,6 +1438,7 @@ class _SidePanel extends StatelessWidget {
   final Player player;
   final VideoPrefs prefs;
   final ValueChanged<VideoPrefs> onPrefs;
+  final Map<_Panel, FocusNode> tabNodes;
   final ValueChanged<_Panel> onTab;
   final VoidCallback onClose;
 
@@ -1398,11 +1450,18 @@ class _SidePanel extends StatelessWidget {
       _Panel.style: 'Estilo',
       _Panel.screen: 'Tela',
     };
-    // Do tamanho do conteúdo, até ~60% da altura da tela (aí rola). No celular
+    // Do tamanho do conteúdo, até um limite (aí rola), sem cobrir o tempo e os
+    // botões. No celular
     // deitado a tela é baixa: usa a altura toda.
     return ConstrainedBox(
       constraints: Device.isPhone
           ? const BoxConstraints.tightFor(width: 360)
+          : Device.isTv
+          ? BoxConstraints(
+              minWidth: 380,
+              maxWidth: 380,
+              maxHeight: MediaQuery.sizeOf(context).height - 118 - 64,
+            )
           : BoxConstraints(maxWidth: 330, minWidth: 330, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
       child: _Glass(
         radius: 20,
@@ -1416,13 +1475,20 @@ class _SidePanel extends StatelessWidget {
                 children: [
                   for (final e in tabs.entries)
                     Expanded(
-                      child: _Tab(label: e.value, selected: panel == e.key, onTap: () => onTab(e.key)),
+                      child: _Tab(
+                        label: e.value,
+                        node: tabNodes[e.key]!,
+                        selected: panel == e.key,
+                        onTap: () => onTab(e.key),
+                      ),
                     ),
-                  IconButton(
-                    tooltip: 'Fechar (Esc)',
-                    onPressed: onClose,
-                    icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
-                  ),
+                  // TV: o Voltar do controle fecha.
+                  if (!Device.isTv)
+                    IconButton(
+                      tooltip: 'Fechar (Esc)',
+                      onPressed: onClose,
+                      icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+                    ),
                 ],
               ),
             ),
@@ -1490,11 +1556,13 @@ class _SidePanel extends StatelessWidget {
             children: [
               if (tracks.isNotEmpty && current.id != 'no')
                 _DelayControl(ms: subDelayMs, onChanged: onSubDelay),
-              TextButton.icon(
-                onPressed: () => onTab(_Panel.style),
-                icon: const Icon(Icons.text_fields_rounded, size: 18),
-                label: const Text('Aparência da legenda'),
-              ),
+              // TV: já existe a aba Estilo.
+              if (!Device.isTv)
+                TextButton.icon(
+                  onPressed: () => onTab(_Panel.style),
+                  icon: const Icon(Icons.text_fields_rounded, size: 18),
+                  label: const Text('Aparência da legenda'),
+                ),
             ],
           ),
         );
@@ -1522,32 +1590,27 @@ class _SidePanel extends StatelessWidget {
 }
 
 class _Tab extends StatelessWidget {
-  const _Tab({required this.label, required this.selected, required this.onTap});
+  const _Tab({required this.label, required this.node, required this.selected, required this.onTap});
 
+  final FocusNode node;
   final String label;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
+    return FocusTile(
+      focusNode: node,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        padding: EdgeInsets.symmetric(vertical: Device.isPhone ? 14 : 9),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          color: selected ? Colors.white.withValues(alpha: 0.12) : Colors.transparent,
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: selected ? Colors.white : Colors.white60,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            fontSize: 13,
-          ),
+      selected: selected,
+      padding: EdgeInsets.symmetric(vertical: Device.isAndroid ? 12 : 9),
+      builder: (context, c) => Text(
+        label,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: selected || c.focused ? c.fg : c.muted,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          fontSize: Device.isTv ? 14 : 13,
         ),
       ),
     );
@@ -1578,40 +1641,29 @@ class _OptionList extends StatelessWidget {
       padding: const EdgeInsets.all(8),
       children: [
         for (final o in options)
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
+          FocusTile(
             onTap: o.onTap,
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: Device.isPhone ? 14 : 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                color: o.selected ? Colors.white.withValues(alpha: 0.12) : Colors.transparent,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          o.label,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: o.selected ? FontWeight.w700 : FontWeight.w500,
-                          ),
+            selected: o.selected,
+            padding: EdgeInsets.symmetric(horizontal: 14, vertical: Device.isAndroid ? 14 : 10),
+            builder: (context, c) => Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        o.label,
+                        style: TextStyle(
+                          fontSize: Device.isTv ? 16 : 14,
+                          fontWeight: o.selected ? FontWeight.w700 : FontWeight.w500,
                         ),
-                        if (o.hint != null)
-                          Text(o.hint!, style: const TextStyle(color: Colors.white54, fontSize: 12)),
-                      ],
-                    ),
+                      ),
+                      if (o.hint != null) Text(o.hint!, style: TextStyle(color: c.muted, fontSize: 12.5)),
+                    ],
                   ),
-                  AnimatedOpacity(
-                    opacity: o.selected ? 1 : 0,
-                    duration: Motion.fast,
-                    child: const Icon(Icons.check_rounded, color: accent, size: 20),
-                  ),
-                ],
-              ),
+                ),
+                if (o.selected) Icon(Icons.check_rounded, color: c.focused ? c.fg : accent, size: 22),
+              ],
             ),
           ),
         if (showEmptyWhen && empty != null)
@@ -1645,20 +1697,30 @@ class _StyleEditor extends StatelessWidget {
       runSpacing: 8,
       children: [
         for (final (value, text, dot) in items)
-          ChoiceChip(
+          FocusTile(
+            onTap: () => onTap(value),
             selected: value == selected,
-            onSelected: (_) => onTap(value),
-            showCheckmark: false,
-            avatar: dot == null ? null : Icon(Icons.circle, size: 14, color: dot),
-            label: Text(text),
-            selectedColor: Colors.white.withValues(alpha: 0.26),
-            backgroundColor: Colors.white.withValues(alpha: 0.06),
-            side: WidgetStateBorderSide.resolveWith(
-              (s) => Device.isTv && s.contains(WidgetState.focused)
-                  ? const BorderSide(color: Colors.white, width: 2)
-                  : BorderSide.none,
+            color: Colors.white.withValues(alpha: 0.05),
+            radius: 20,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            builder: (context, c) => Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                if (dot != null)
+                  Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: dot,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: c.muted, width: 0.5),
+                    ),
+                  ),
+                Text(text, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                if (value == selected) Icon(Icons.check_rounded, size: 18, color: c.focused ? c.fg : accent),
+              ],
             ),
-            shape: const StadiumBorder(),
           ),
       ],
     );
@@ -1791,8 +1853,8 @@ class _NextCard extends StatelessWidget {
                         FilledButton.icon(
                           focusNode: focusNode,
                           style: FilledButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: Colors.black,
+                            backgroundColor: Device.isTv ? null : Colors.white,
+                            foregroundColor: Device.isTv ? null : Colors.black,
                             visualDensity: VisualDensity.compact,
                           ),
                           onPressed: loading ? null : onPlay,
@@ -1801,7 +1863,7 @@ class _NextCard extends StatelessWidget {
                             child: CircularProgressIndicator(
                               value: loading ? null : 1 - countdown / total,
                               strokeWidth: 2.5,
-                              color: Colors.black,
+                              color: Device.isTv ? Colors.grey : Colors.black,
                               backgroundColor: Colors.black12,
                             ),
                           ),
@@ -1811,7 +1873,7 @@ class _NextCard extends StatelessWidget {
                         TextButton(
                           onPressed: onCancel,
                           style: TextButton.styleFrom(
-                            foregroundColor: Colors.white70,
+                            foregroundColor: Device.isTv ? null : Colors.white70,
                             visualDensity: VisualDensity.compact,
                           ),
                           child: const Text('Cancelar'),
@@ -1829,7 +1891,7 @@ class _NextCard extends StatelessWidget {
   }
 }
 
-/// Atraso da legenda: −/+ 100 ms (Z/X no teclado), valor no meio e zerar.
+/// Atraso da legenda: − e + de 0,1 s (Z/X no teclado), valor no meio e zerar.
 class _DelayControl extends StatelessWidget {
   const _DelayControl({required this.ms, required this.onChanged});
 
@@ -1838,14 +1900,24 @@ class _DelayControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final label = ms == 0 ? '0 ms' : '${ms > 0 ? '+' : '−'}${ms.abs()} ms';
-    Widget step(IconData icon, String tip, int delta) => IconButton(
-      tooltip: tip,
-      visualDensity: VisualDensity.compact,
-      style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.08)),
-      onPressed: () => onChanged(ms + delta),
-      icon: Icon(icon, size: 18, color: Colors.white),
-    );
+    final seconds = (ms.abs() / 1000).toStringAsFixed(1).replaceAll('.', ',');
+    final label = '${ms == 0 ? '' : (ms > 0 ? '+' : '−')}$seconds s';
+    Widget step(IconData icon, String tip, int delta) => Device.isTv
+        ? FocusTile(
+            onTap: () => onChanged(ms + delta),
+            repeat: true,
+            color: Colors.white.withValues(alpha: 0.12),
+            radius: 22,
+            padding: const EdgeInsets.all(10),
+            builder: (_, _) => Icon(icon, size: 24, semanticLabel: tip),
+          )
+        : IconButton(
+            tooltip: tip,
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(backgroundColor: Colors.white.withValues(alpha: 0.08)),
+            onPressed: () => onChanged(ms + delta),
+            icon: Icon(icon, size: 18, color: Colors.white),
+          );
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
       child: Column(
@@ -1864,7 +1936,7 @@ class _DelayControl extends StatelessWidget {
           const SizedBox(height: 6),
           Row(
             children: [
-              step(Icons.remove_rounded, 'Adiantar 100 ms (Z)', -100),
+              step(Icons.remove_rounded, 'Adiantar 0,1 s (Z)', -100),
               Expanded(
                 child: Text(
                   label,
@@ -1877,9 +1949,13 @@ class _DelayControl extends StatelessWidget {
                   ),
                 ),
               ),
-              step(Icons.add_rounded, 'Atrasar 100 ms (X)', 100),
+              step(Icons.add_rounded, 'Atrasar 0,1 s (X)', 100),
               const SizedBox(width: 4),
-              TextButton(onPressed: ms == 0 ? null : () => onChanged(0), child: const Text('Zerar')),
+              // TV: sempre ativo, para o foco não se perder ao zerar.
+              TextButton(
+                onPressed: ms == 0 && !Device.isTv ? null : () => onChanged(0),
+                child: const Text('Zerar'),
+              ),
             ],
           ),
           const Text(

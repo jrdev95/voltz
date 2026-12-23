@@ -9,6 +9,7 @@ import '../util/device.dart';
 import 'common.dart';
 import 'pressable.dart';
 import 'smooth_scroll.dart';
+import 'tv_shelf.dart';
 import 'poster_image.dart';
 
 // Título (duas linhas; no celular em pé, uma) + folga do zoom.
@@ -45,11 +46,13 @@ class CatalogRowView extends StatefulWidget {
 
 class _CatalogRowViewState extends State<CatalogRowView> {
   final _scroll = SmoothScrollController();
+  final _first = FocusNode();
   bool _hover = false;
 
   @override
   void dispose() {
     _scroll.dispose();
+    _first.dispose();
     super.dispose();
   }
 
@@ -86,22 +89,10 @@ class _CatalogRowViewState extends State<CatalogRowView> {
                   row.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style:
-                      (isCompact(context)
-                              ? theme.textTheme.titleMedium
-                              : Device.isAndroid
-                              ? theme.textTheme.headlineSmall
-                              : theme.textTheme.titleLarge)
-                          ?.copyWith(fontWeight: FontWeight.w700),
+                  style: (isCompact(context) ? theme.textTheme.titleMedium : theme.textTheme.titleLarge)
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              if (!isCompact(context) && Device.isAndroid) ...[
-                const SizedBox(width: 10),
-                Text(
-                  row.addonName,
-                  style: theme.textTheme.labelMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                ),
-              ],
             ],
           ),
         ),
@@ -121,26 +112,31 @@ class _CatalogRowViewState extends State<CatalogRowView> {
             onExit: (_) => setState(() => _hover = false),
             child: SizedBox(
               height: posterHeightOf(context) + _belowPoster(context),
-              child: Stack(
-                children: [
-                  ListView.separated(
-                    controller: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    clipBehavior: Clip.none,
-                    padding: EdgeInsets.fromLTRB(RowInset.of(context), 8, _endInset(context), 0),
-                    itemCount: row.items.length,
-                    separatorBuilder: (_, _) => SizedBox(width: _gap(context)),
-                    itemBuilder: (context, i) {
-                      final item = row.items[i];
-                      return PosterCard(
-                        item: item,
-                        heroTag: '${row.addonId}/${row.kind}/${row.catalogId}/$i/${item.id}',
-                      );
-                    },
-                  ),
-                  _Arrow(visible: _hover, left: true, onPressed: () => _page(-1)),
-                  _Arrow(visible: _hover, left: false, onPressed: () => _page(1)),
-                ],
+              child: TvShelf(
+                scroll: _scroll,
+                first: _first,
+                child: Stack(
+                  children: [
+                    ListView.separated(
+                      controller: _scroll,
+                      scrollDirection: Axis.horizontal,
+                      clipBehavior: Clip.none,
+                      padding: EdgeInsets.fromLTRB(RowInset.of(context), 8, _endInset(context), 0),
+                      itemCount: row.items.length,
+                      separatorBuilder: (_, _) => SizedBox(width: _gap(context)),
+                      itemBuilder: (context, i) {
+                        final item = row.items[i];
+                        return PosterCard(
+                          item: item,
+                          focusNode: i == 0 ? _first : null,
+                          heroTag: '${row.addonId}/${row.kind}/${row.catalogId}/$i/${item.id}',
+                        );
+                      },
+                    ),
+                    _Arrow(visible: _hover, left: true, onPressed: () => _page(-1)),
+                    _Arrow(visible: _hover, left: false, onPressed: () => _page(1)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -184,10 +180,11 @@ class _Arrow extends StatelessWidget {
 /// Capa clicável: cresce um pouco ao passar o mouse, e "voa" até a
 /// página do título (Hero) ao clicar.
 class PosterCard extends StatefulWidget {
-  const PosterCard({super.key, required this.item, required this.heroTag});
+  const PosterCard({super.key, required this.item, required this.heroTag, this.focusNode});
 
   final MetaItem item;
   final String heroTag;
+  final FocusNode? focusNode;
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -227,6 +224,7 @@ class _PosterCardState extends State<PosterCard> {
     };
     final poster = PosterImage(url: item.poster, radius: corner(14));
     return Pressable(
+      focusNode: widget.focusNode,
       onHighlight: _setHover,
       onTap: () => openDetail(context, item, widget.heroTag),
       child: SizedBox(

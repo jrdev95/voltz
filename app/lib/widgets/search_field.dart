@@ -17,46 +17,12 @@ class SearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
 
-  /// TV: o campo abriria o teclado só de o foco passar por ele. Então a busca
-  /// é um botão, e o texto é digitado numa janela.
-  Future<void> _askOnTv(BuildContext context) async {
-    final text = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Buscar'),
-        content: SizedBox(
-          width: 420,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            textInputAction: TextInputAction.search,
-            decoration: const InputDecoration(hintText: 'Filme, série ou link'),
-            onSubmitted: (t) => Navigator.pop(context, t),
-          ),
-        ),
-      ),
-    );
-    if (text != null) onSubmitted(text);
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(listenable: controller, builder: (context, _) => _field(context));
   }
 
   Widget _field(BuildContext context) {
-    if (Device.isTv) {
-      return FilledButton.icon(
-        style: FilledButton.styleFrom(
-          backgroundColor: Colors.white.withValues(alpha: 0.14),
-          foregroundColor: Colors.white,
-          minimumSize: const Size(280, 48),
-        ),
-        onPressed: () => _askOnTv(context),
-        icon: const Icon(Icons.search_rounded),
-        label: Text(controller.text.isEmpty ? 'Buscar' : controller.text),
-      );
-    }
     final desktop = !Device.isAndroid;
     final radius = BorderRadius.circular(desktop ? 8 : 26);
     return TextField(

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/catalog.dart';
@@ -8,15 +9,25 @@ import '../util/device.dart';
 import '../util/tv.dart';
 import 'catalog_row_view.dart';
 import 'common.dart';
+import 'tv_shelf.dart';
 
 /// Destaque no topo da tela inicial, em tela cheia: fundo grande, logo do
 /// título, ano/duração/gêneros, sinopse e botões. Troca sozinho; embaixo à
 /// direita, setas, barrinhas de progresso e pausa.
 class FeaturedBanner extends StatefulWidget {
-  const FeaturedBanner({super.key, required this.items, required this.height, this.bottomInset = 20});
+  const FeaturedBanner({
+    this.focusNode,
+    super.key,
+    required this.items,
+    required this.height,
+    this.bottomInset = 20,
+  });
 
   /// Só itens com imagem de fundo (quem chama já filtra).
   final List<MetaItem> items;
+
+  /// TV: o foco do botão Assistir, para o menu descer nele.
+  final FocusNode? focusNode;
   final double height;
 
   /// Espaço embaixo reservado para o que sobe por cima do destaque (fileiras).
@@ -106,11 +117,18 @@ class _FeaturedBannerState extends State<FeaturedBanner> {
     if (!Device.isTv) return;
     _tvTimer?.cancel();
     if (!focused) return;
+    TvShelf.rewind();
     _tvTimer = Timer.periodic(const Duration(seconds: 12), (_) => _go(1));
     // Voltou das fileiras: mostra o banner inteiro, não só os botões.
     Scrollable.maybeOf(context)?.position
         .animateTo(0, duration: TvTraversalPolicy.duration, curve: Curves.easeOutCubic);
   }
+
+  /// Para baixo: a primeira capa da primeira fileira.
+  KeyEventResult _onButtonsKey(FocusNode _, KeyEvent e) =>
+      Device.isTv && e is! KeyUpEvent && e.logicalKey == LogicalKeyboardKey.arrowDown && TvShelf.enter()
+      ? KeyEventResult.handled
+      : KeyEventResult.ignored;
 
   void _togglePause() => setState(() => _paused = !_paused);
 
@@ -175,13 +193,20 @@ class _FeaturedBannerState extends State<FeaturedBanner> {
           Positioned(
             left: RowInset.of(context),
             right: isCompact(context) ? 20 : 56,
-            bottom: widget.bottomInset + (isCompact(context) ? 0 : 40),
+            bottom:
+                widget.bottomInset +
+                (isCompact(context)
+                    ? 0
+                    : Device.isTv
+                    ? 12
+                    : 40),
             // Botões fora da troca animada: na TV, o foco fica neles enquanto
             // os destaques passam. Lá a troca só acontece com o foco ali.
             child: Focus(
               canRequestFocus: false,
               skipTraversal: true,
               onFocusChange: _onButtonsFocus,
+              onKeyEvent: _onButtonsKey,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -202,8 +227,8 @@ class _FeaturedBannerState extends State<FeaturedBanner> {
                       child: _Info(item: item, detail: detail),
                     ),
                   ),
-                  const SizedBox(height: 26),
-                  _Buttons(onWatch: () => openDetail(context, item, heroTag)),
+                  SizedBox(height: Device.isTv ? 18 : 26),
+                  _Buttons(focusNode: widget.focusNode, onWatch: () => openDetail(context, item, heroTag)),
                 ],
               ),
             ),
@@ -247,7 +272,7 @@ class _Info extends StatelessWidget {
       item.name,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: (Device.isAndroid ? theme.textTheme.displayMedium : theme.textTheme.displaySmall)?.copyWith(
+      style: (Device.isPhone ? theme.textTheme.displayMedium : theme.textTheme.displaySmall)?.copyWith(
         fontWeight: FontWeight.w800,
         height: 1.05,
       ),
@@ -261,7 +286,7 @@ class _Info extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420, maxHeight: 140),
+            constraints: BoxConstraints(maxWidth: Device.isTv ? 340 : 420, maxHeight: Device.isTv ? 76 : 140),
             child: d?.logo == null
                 ? title
                 : Image.network(
@@ -291,7 +316,7 @@ class _Info extends StatelessWidget {
             const SizedBox(height: 14),
             Text(
               d?.description ?? item.description!,
-              maxLines: 3,
+              maxLines: Device.isTv ? 2 : 3,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodyLarge?.copyWith(
                 height: 1.55,
@@ -306,8 +331,9 @@ class _Info extends StatelessWidget {
 }
 
 class _Buttons extends StatelessWidget {
-  const _Buttons({required this.onWatch});
+  const _Buttons({required this.focusNode, required this.onWatch});
 
+  final FocusNode? focusNode;
   final VoidCallback onWatch;
 
   @override
@@ -315,9 +341,10 @@ class _Buttons extends StatelessWidget {
     return Row(
       children: [
         FilledButton.icon(
+          focusNode: focusNode,
           autofocus: Device.isTv,
           style: FilledButton.styleFrom(
-            minimumSize: Size(0, Device.isAndroid ? 54 : 48),
+            minimumSize: Size(0, Device.isPhone ? 54 : 48),
             padding: const EdgeInsets.symmetric(horizontal: 28),
             textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
@@ -326,7 +353,7 @@ class _Buttons extends StatelessWidget {
           label: const Text('Assistir'),
         ),
         const SizedBox(width: 12),
-        if (Device.isAndroid)
+        if (Device.isPhone)
           _RoundButton(icon: Icons.info_outline_rounded, tooltip: 'Detalhes', onPressed: onWatch),
       ],
     );

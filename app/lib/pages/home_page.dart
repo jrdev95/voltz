@@ -12,6 +12,8 @@ import '../widgets/featured_banner.dart';
 import '../widgets/mobile_hero.dart';
 import '../widgets/search_field.dart';
 import '../widgets/side_nav.dart' show SideNav;
+import '../widgets/tv_nav.dart' show TvNav;
+import '../widgets/tv_shelf.dart';
 import '../widgets/smooth_scroll.dart';
 import 'player_page.dart';
 
@@ -80,6 +82,7 @@ class HomePageState extends State<HomePage> {
     _debounce?.cancel();
     _scroll.dispose();
     _searchScroll.dispose();
+    _bannerNode.dispose();
     if (widget.scrolled == null) _scrolled.dispose();
     super.dispose();
   }
@@ -112,7 +115,7 @@ class HomePageState extends State<HomePage> {
   }
 
   /// Magnet ou link https: toca direto. Texto: vai para a busca.
-  void submit(String text) {
+  Future<void> submit(String text) async {
     final query = text.trim();
     if (query.isEmpty) return;
     final link = parsePastedLink(query);
@@ -132,7 +135,7 @@ class HomePageState extends State<HomePage> {
       return;
     }
     _debounce?.cancel();
-    _runSearch(query);
+    await _runSearch(query);
   }
 
   /// Digitando: busca depois de uma pausa curta (2+ letras). Link colado
@@ -179,6 +182,19 @@ class HomePageState extends State<HomePage> {
     });
   }
 
+  final _bannerNode = FocusNode();
+
+  /// TV, descendo do menu: o botão do banner; sem ele, a primeira capa.
+  bool enterFromMenu() {
+    if (!searching && _bannerNode.parent != null) {
+      _bannerNode.requestFocus();
+      return true;
+    }
+    return TvShelf.enter();
+  }
+
+  bool get searching => _query.isNotEmpty;
+
   /// Início, já estando no início: sai da busca e volta ao topo.
   void goTop() {
     if (_query.isNotEmpty) return clearSearch();
@@ -204,7 +220,10 @@ class HomePageState extends State<HomePage> {
     return ListView(
       key: const ValueKey('search'),
       controller: _searchScroll,
-      padding: EdgeInsets.only(top: 104 + MediaQuery.paddingOf(context).top, bottom: 48),
+      padding: EdgeInsets.only(
+        top: (Device.isTv ? TvNav.height + 8 : 104) + MediaQuery.paddingOf(context).top,
+        bottom: 48,
+      ),
       children: [
         Padding(
           padding: EdgeInsets.fromLTRB(_insetOf(context), 8, 40, 0),
@@ -229,11 +248,13 @@ class HomePageState extends State<HomePage> {
                   padding: EdgeInsets.only(right: 12),
                   child: SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                 ),
-              TextButton.icon(
-                onPressed: clearSearch,
-                icon: const Icon(Icons.arrow_back_rounded),
-                label: const Text('Voltar ao início'),
-              ),
+              // TV: o Voltar do controle faz isso.
+              if (!Device.isTv)
+                TextButton.icon(
+                  onPressed: clearSearch,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  label: const Text('Voltar ao início'),
+                ),
             ],
           ),
         ),
@@ -249,11 +270,17 @@ class HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final catalogs = _catalogs;
     // Altura inteira: fração de pixel deixa uma linha fina no fim da imagem.
-    final bannerHeight = (MediaQuery.sizeOf(context).height * 0.72).clamp(480.0, 780.0).roundToDouble();
+    final bannerHeight = (MediaQuery.sizeOf(context).height * 0.72)
+        .clamp(Device.isTv ? 360.0 : 480.0, 780.0)
+        .roundToDouble();
     // As fileiras sobem um pouco por cima do fim do destaque, como no Stremio.
     // No celular em pé o destaque é um carrossel: as fileiras vêm logo abaixo.
     final compact = isCompact(context);
-    final overlap = compact ? 0.0 : 64.0;
+    final overlap = compact
+        ? 0.0
+        : Device.isTv
+        ? 32.0
+        : 64.0;
     Widget content;
     if (_error != null) {
       content = ListView(
@@ -279,6 +306,7 @@ class HomePageState extends State<HomePage> {
                 ? FeaturedBanner(
                     key: ValueKey(_refreshToken),
                     items: _featured,
+                    focusNode: _bannerNode,
                     height: bannerHeight,
                     bottomInset: overlap + 12,
                   )
@@ -404,6 +432,8 @@ class HomePageState extends State<HomePage> {
 /// barra lateral fica por cima; no computador, alinha com o menu.
 double _insetOf(BuildContext context) => isCompact(context)
     ? 16
+    : Device.isTv
+    ? TvNav.inset
     : Device.isAndroid
     ? SideNav.width + 36
     : 48;

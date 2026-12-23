@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -14,14 +13,17 @@ import '../util/update_schedule.dart';
 import '../widgets/app_update.dart';
 import '../widgets/common.dart';
 import '../widgets/frame_meter.dart';
+import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 import '../widgets/setting_rows.dart';
 import 'dashboard_page.dart';
 import 'trackers_page.dart';
+import '../widgets/tv_nav.dart';
 
 part 'settings_desktop.dart';
 part 'settings_edits.dart';
 part 'settings_mobile.dart';
+part 'settings_tv.dart';
 
 /// Um dado que a pessoa pode apagar.
 typedef _DataItem = ({
@@ -37,7 +39,10 @@ typedef _DataItem = ({
 /// Ajustes: rede (limites, uTP, UPnP, porta, pares), armazenamento (pasta do
 /// cache), reprodução, privacidade e dados, e informações do app.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.onReloadCatalogs});
+
+  /// TV: lá não há o botão de recarregar da tela inicial.
+  final VoidCallback? onReloadCatalogs;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -106,35 +111,6 @@ class _SettingsPageState extends State<SettingsPage> {
       a.listenPort == b.listenPort &&
       a.peerLimit == b.peerLimit &&
       a.cacheDir == b.cacheDir;
-
-  Future<void> _save() async {
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final result = await settings.setEngineSettings(settings: _current);
-      if (!mounted) return;
-      setState(() {
-        _saved = settings.getEngineSettings();
-        _needsRestart = _needsRestart || result.needsRestart;
-      });
-      _loadStorage();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            result.needsRestart
-                ? 'Salvo. Limites de velocidade já valem; o resto vale ao reabrir o app.'
-                : 'Salvo.',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
 
   /// Celular: muda e já salva.
   void _change(VoidCallback change) {
@@ -278,7 +254,7 @@ class _SettingsPageState extends State<SettingsPage> {
     (
       icon: Icons.insights_rounded,
       title: 'Registro de sessões',
-      subtitle: 'O que aparece ${Device.isAndroid ? 'no Painel' : 'em Estatísticas'}.',
+      subtitle: 'O que aparece ${Device.isPhone ? 'no Painel' : 'em Estatísticas'}.',
       question: 'Apagar o registro de sessões?',
       effect: 'As estatísticas voltam a ficar vazias.',
       action: settings.clearSessionLog,
@@ -296,32 +272,11 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     if (isCompact(context)) return _MobileSettings(this);
-    if (!Device.isAndroid) return _DesktopSettings(this);
-    return Scaffold(
-      body: PageBody(
-        children: [
-          PageHeader(
-            title: 'Ajustes',
-            subtitle: 'Rede, armazenamento, reprodução e privacidade',
-            trailing: _saveButton(),
-          ),
-          ..._notices(context),
-          for (final s in _sections(context))
-            SectionCard(icon: s.icon, title: s.title, subtitle: s.subtitle, child: s.child),
-        ],
-      ),
-    );
+    if (Device.isTv) return _TvSettings(this);
+    return Device.isAndroid ? _MobileSettings(this) : _DesktopSettings(this);
   }
 
-  Widget _saveButton() => FilledButton.icon(
-    onPressed: _dirty && !_saving ? _save : null,
-    icon: _saving
-        ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-        : const Icon(Icons.save_rounded),
-    label: const Text('Salvar'),
-  );
-
-  // Seção aberta no computador.
+  // Seção aberta no computador e na TV.
   String _open = 'Reprodução';
 
   void _openSection(String title) => setState(() => _open = title);
@@ -348,245 +303,10 @@ class _SettingsPageState extends State<SettingsPage> {
         child: FailureCard(title: 'Não foi salvo', error: _error!),
       ),
   ];
-
-  List<_Section> _sections(BuildContext context) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final storage = _storage;
-    final numbers = [FilteringTextInputFormatter.digitsOnly];
-    return [
-      _Section(
-        icon: Icons.network_check_rounded,
-        title: 'Rede',
-        subtitle: 'Os limites de velocidade valem na hora, mesmo com vídeo tocando.',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AdaptiveRow(
-              children: [
-                TextField(
-                  controller: _upload,
-                  inputFormatters: numbers,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Limite de envio (KiB/s)',
-                    helperText: '0 = sem limite',
-                    prefixIcon: Icon(Icons.upload_rounded),
-                  ),
-                ),
-                TextField(
-                  controller: _download,
-                  inputFormatters: numbers,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Limite de download (KiB/s)',
-                    helperText: '0 = sem limite (recomendado)',
-                    prefixIcon: Icon(Icons.download_rounded),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Enviar ajuda o enxame e quem envia costuma receber mais rápido; '
-              'limite só se a sua internet ficar lenta enquanto assiste.',
-              style: muted,
-            ),
-            const SizedBox(height: 20),
-            Text('Pares por vídeo: ${_peers.round()}', style: theme.textTheme.titleSmall),
-            Slider(
-              value: _peers,
-              min: 20,
-              max: 500,
-              divisions: 48,
-              label: '${_peers.round()}',
-              onChanged: (v) => setState(() => _peers = v),
-            ),
-            Text(
-              'Mais pares = mais reserva para trocar os lentos, mas mais conexões abertas. '
-              'Roteadores simples podem engasgar acima de ~300.',
-              style: muted,
-            ),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _utp,
-              onChanged: (v) => setState(() => _utp = v),
-              title: const Text('uTP'),
-              subtitle: const Text('Conexões também por UDP, preferidas por muitos clientes (qBittorrent).'),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _upnp,
-              onChanged: (v) => setState(() => _upnp = v),
-              title: const Text('Abrir porta no roteador (UPnP)'),
-              subtitle: const Text('Sem porta aberta, pares atrás de NAT não conseguem se conectar a você.'),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: 260,
-              child: TextField(
-                controller: _port,
-                inputFormatters: numbers,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  labelText: 'Porta BitTorrent',
-                  helperText: '0 = aleatória; fixe uma se abrir no roteador',
-                  prefixIcon: Icon(Icons.router_rounded),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _restoreDefaults,
-                icon: const Icon(Icons.settings_backup_restore_rounded),
-                label: const Text('Restaurar padrão'),
-              ),
-            ),
-          ],
-        ),
-      ),
-      _Section(
-        icon: Icons.storage_rounded,
-        title: 'Armazenamento',
-        subtitle: 'O que é baixado de um vídeo é apagado quando você sai dele.',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Um vídeo 4K pode ocupar vários GB enquanto você assiste; deixe espaço livre no aparelho.',
-              style: muted,
-            ),
-            if (storage != null) ...[
-              const SizedBox(height: 12),
-              Text('Em uso agora: ${storage.cachePath}', style: muted),
-              Text('Ocupando: ${_bytes(storage.cacheBytes.toInt())}', style: muted),
-            ],
-          ],
-        ),
-      ),
-      _Section(
-        icon: Icons.play_circle_outline_rounded,
-        title: 'Reprodução',
-        subtitle: 'Como o Voltz Cine escolhe e começa os vídeos.',
-        child: Column(
-          children: [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _preferPt,
-              onChanged: _setPreferPt,
-              title: const Text('Dublado / PT-BR primeiro'),
-              subtitle: const Text(
-                'Põe os lançamentos com áudio em português no topo e começa no áudio em português.',
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _probe,
-              onChanged: _setProbe,
-              title: const Text('Verificar fontes nos trackers'),
-              subtitle: const Text('Consulta os seeders reais de cada torrent antes de você escolher.'),
-            ),
-          ],
-        ),
-      ),
-      _Section(
-        icon: Icons.privacy_tip_outlined,
-        title: 'Privacidade e dados',
-        subtitle: 'Tudo isto fica só neste aparelho.',
-        child: Column(
-          children: [
-            for (final d in _dataItems)
-              _DataRow(icon: d.icon, title: d.title, subtitle: d.subtitle, onClear: () => _clear(d)),
-          ],
-        ),
-      ),
-      _Section(
-        icon: Icons.info_outline_rounded,
-        title: 'Sobre',
-        subtitle: 'Versão, atualizações e desempenho.',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(child: Text('Voltz Cine ${core.appVersion()}', style: theme.textTheme.titleSmall)),
-                OutlinedButton.icon(
-                  onPressed: _checkingUpdate ? null : _checkUpdate,
-                  icon: const Icon(Icons.system_update_rounded, size: 18),
-                  label: Text(_checkingUpdate ? 'Procurando…' : 'Procurar atualização'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            ValueListenableBuilder(
-              valueListenable: updateMode,
-              builder: (context, mode, _) => ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Procurar atualizações sozinho'),
-                subtitle: const Text('Avisa quando sair uma versão nova; você decide se instala.'),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(mode.label, style: TextStyle(color: theme.colorScheme.primary, fontSize: 14)),
-                    const Icon(Icons.expand_more_rounded),
-                  ],
-                ),
-                onTap: () => pickUpdateMode(context),
-              ),
-            ),
-            ValueListenableBuilder(
-              valueListenable: showFrameMeter,
-              builder: (context, on, _) => SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: on,
-                onChanged: (v) => showFrameMeter.value = v,
-                title: const Text('Medidor de desempenho'),
-                subtitle: const Text('Mostra num canto da tela o tempo de cada quadro, até fechar o app.'),
-              ),
-            ),
-            if (storage != null) Text('Dados do app: ${storage.dataDir}', style: muted),
-          ],
-        ),
-      ),
-    ];
-  }
-}
-
-/// Uma seção de Ajustes.
-class _Section {
-  const _Section({required this.icon, required this.title, this.subtitle, required this.child});
-
-  final IconData icon;
-  final String title;
-  final String? subtitle;
-  final Widget child;
 }
 
 String _bytes(int b) {
   if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
   if (b < 1024 * 1024 * 1024) return '${(b / (1024 * 1024)).toStringAsFixed(0)} MB';
   return '${(b / (1024 * 1024 * 1024)).toStringAsFixed(1).replaceAll('.', ',')} GB';
-}
-
-class _DataRow extends StatelessWidget {
-  const _DataRow({required this.icon, required this.title, required this.subtitle, required this.onClear});
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(icon),
-      title: Text(title),
-      subtitle: Text(subtitle),
-      trailing: OutlinedButton(onPressed: onClear, child: const Text('Apagar')),
-    );
-  }
 }

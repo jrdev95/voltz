@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -8,6 +9,7 @@ import '../player/video_prefs.dart';
 import '../player/watch_history.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
+import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 import '../widgets/pressable.dart';
 import '../widgets/side_nav.dart' show accent;
@@ -62,6 +64,97 @@ class _DetailPageState extends State<DetailPage> {
   api.Episode? _episode; // episódio aberto no painel (séries)
   String _episodeQuery = '';
 
+  // TV: o foco começa no botão principal, entra nas fontes quando elas chegam
+  // e volta para o episódio ao sair delas.
+  final _primaryNode = FocusNode();
+  final _streamNode = FocusNode();
+  final _episodeNode = FocusNode();
+  final _streamsArea = FocusNode(canRequestFocus: false, skipTraversal: true);
+  String? _lastEpisode;
+
+  // Caminho das setas entre as duas colunas. Pela posição na tela, elas caíam
+  // num episódio qualquer, o que estivesse na altura do botão.
+  final _headNode = FocusNode(); // escolha da temporada
+  final _headArea = FocusNode(canRequestFocus: false, skipTraversal: true);
+  final _firstNode = FocusNode(); // primeiro episódio
+  final _episodesScroll = ScrollController();
+  FocusNode? _leftFrom; // item da lista de onde se saiu para a esquerda
+
+  static bool _isPress(KeyEvent e, LogicalKeyboardKey k) => e is! KeyUpEvent && e.logicalKey == k;
+
+  /// Volta ao item de onde saiu, ou ao último episódio aberto, ou ao primeiro.
+  bool _enterList() {
+    for (final n in [_leftFrom, _episode == null ? _episodeNode : _streamNode]) {
+      if (n?.parent == null) continue;
+      n!.requestFocus();
+      return true;
+    }
+    if (_episode != null || !_episodesScroll.hasClients) return false;
+    for (final p in _episodesScroll.positions) {
+      p.jumpTo(0);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _firstNode.parent != null) _firstNode.requestFocus();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+    return true;
+  }
+
+  /// Botões da esquerda: ▲ vai para o topo do painel (temporadas ou filtros) e
+  /// ▶, depois do último botão, entra na lista.
+  KeyEventResult _onInfoKey(FocusNode node, KeyEvent e) {
+    final now = FocusManager.instance.primaryFocus;
+    if (now == null) return KeyEventResult.ignored;
+    if (_isPress(e, LogicalKeyboardKey.arrowUp)) {
+      if (node.traversalDescendants.any((n) => n.rect.bottom <= now.rect.top)) return KeyEventResult.ignored;
+      final head = _headNode.parent != null ? _headNode : _headArea.traversalDescendants.firstOrNull;
+      head?.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (_isPress(e, LogicalKeyboardKey.arrowRight)) {
+      if (node.traversalDescendants.any((n) => n.rect.left >= now.rect.right)) return KeyEventResult.ignored;
+      return _enterList() ? KeyEventResult.handled : KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onHeadKey(FocusNode node, KeyEvent e) {
+    if (!_isPress(e, LogicalKeyboardKey.arrowDown)) return KeyEventResult.ignored;
+    final now = FocusManager.instance.primaryFocus;
+    // Filtros em duas linhas: desce primeiro para a segunda.
+    if (now == null || node.traversalDescendants.any((n) => n.rect.top >= now.rect.bottom)) {
+      return KeyEventResult.ignored;
+    }
+    return _enterList() ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onListKey(FocusNode node, KeyEvent e) {
+    if (!_isPress(e, LogicalKeyboardKey.arrowLeft) || !_primaryNode.canRequestFocus) {
+      return KeyEventResult.ignored;
+    }
+    _leftFrom = FocusManager.instance.primaryFocus;
+    _primaryNode.requestFocus();
+    return KeyEventResult.handled;
+  }
+
+  /// Em volta de cada área, só na TV.
+  Widget _tvArea(FocusOnKeyEventCallback onKey, Widget child, {FocusNode? node}) => !Device.isTv
+      ? child
+      : Focus(focusNode: node, canRequestFocus: false, skipTraversal: true, onKeyEvent: onKey, child: child);
+
+  void _settleFocus() {
+    if (!Device.isTv) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // Sem pai = o item não está na tela agora.
+      if (_episode != null) {
+        if (_streamNode.parent != null) _streamNode.requestFocus();
+      } else if (FocusScope.of(context).focusedChild == null) {
+        _primaryNode.requestFocus();
+      }
+    });
+  }
+
   List<api.StreamGroup>? _streams;
   String? _streamsError;
   bool _loadingStreams = false;
@@ -89,6 +182,14 @@ class _DetailPageState extends State<DetailPage> {
   @override
   void dispose() {
     _changes.dispose();
+    _primaryNode.dispose();
+    _streamNode.dispose();
+    _episodeNode.dispose();
+    _streamsArea.dispose();
+    _headNode.dispose();
+    _headArea.dispose();
+    _firstNode.dispose();
+    _episodesScroll.dispose();
     super.dispose();
   }
 
@@ -125,6 +226,7 @@ class _DetailPageState extends State<DetailPage> {
         _openEpisode(start.first);
       }
       if (meta.videos.isEmpty && _streamsFor != meta.id) _loadStreams(meta.id);
+      if (_episode == null) _settleFocus();
     } catch (e) {
       if (mounted) setState(() => _metaError = e.toString());
     }
@@ -150,7 +252,10 @@ class _DetailPageState extends State<DetailPage> {
       if (!mounted || request != _streamsRequest) return;
       setState(() => _streamsError = e.toString());
     } finally {
-      if (mounted && request == _streamsRequest) setState(() => _loadingStreams = false);
+      if (mounted && request == _streamsRequest) {
+        setState(() => _loadingStreams = false);
+        _settleFocus();
+      }
     }
   }
 
@@ -177,6 +282,12 @@ class _DetailPageState extends State<DetailPage> {
         ],
       );
       if (!mounted || request != _streamsRequest) return;
+      // A ordem muda: quem estava na lista volta para a melhor fonte.
+      if (_streamsArea.hasFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _streamNode.parent != null) _streamNode.requestFocus();
+        });
+      }
       setState(() => _ranks = {for (var i = 0; i < torrents.length; i++) torrents[i].infoHash!: result[i]});
     } catch (_) {
       // Sem nota, fica a ordem do addon.
@@ -224,6 +335,8 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _openEpisode(api.Episode ep) {
+    _leftFrom = null;
+    _lastEpisode = ep.id;
     setState(() => _episode = ep);
     _loadStreams(ep.id);
     if (isCompact(context)) _openSourcesSheet();
@@ -302,6 +415,11 @@ class _DetailPageState extends State<DetailPage> {
       _loadingStreams = false;
       _streamsFor = null;
     });
+    if (Device.isTv) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _episodeNode.parent != null) _episodeNode.requestFocus();
+      });
+    }
   }
 
   static List<int> _seasonsOf(api.MetaDetail meta) {
@@ -377,70 +495,102 @@ class _DetailPageState extends State<DetailPage> {
     if (isCompact(context)) return _MobileDetail(this);
     final meta = _meta;
     final background = meta?.background ?? widget.preview?.background;
-    return Scaffold(
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          // TVs têm ~960 de largura: também usam as duas colunas.
-          final wide = constraints.maxWidth >= 900;
-          final compact = constraints.maxWidth < 640;
-          final safe = MediaQuery.paddingOf(context);
-          final info = _InfoColumn(
-            name: meta?.name ?? widget.name,
-            logo: meta?.logo,
-            preview: widget.preview,
-            meta: meta,
-            error: _metaError,
-            primaryLabel: _primaryLabel,
-            onPrimary: meta == null && !_loadingStreams ? null : _primaryAction,
-            primaryBusy: !_isSeries && _loadingStreams,
-            onTrailer: meta?.trailerYtId == null ? null : () => _openTrailer(meta!.trailerYtId!),
-            episode: _episode,
-          );
-          final panel = _SidePanel(
-            child: _isSeries && _episode == null ? _episodesPanel(meta!) : _streamsPanel(),
-          );
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              _Backdrop(url: background),
-              if (wide)
-                Row(
-                  children: [
-                    Expanded(child: info),
-                    SizedBox(
-                      width: constraints.maxWidth >= 1100 ? 420 : 370,
-                      child: Padding(padding: const EdgeInsets.fromLTRB(0, 72, 20, 20), child: panel),
-                    ),
-                  ],
-                )
-              else
-                ListView(
-                  padding: EdgeInsets.zero,
-                  children: [
-                    info,
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(compact ? 12 : 20, 0, compact ? 12 : 20, 24 + safe.bottom),
-                      child: SizedBox(
-                        height: (constraints.maxHeight * 0.85).clamp(320.0, 760.0),
-                        child: panel,
+    return PopScope(
+      // TV: com um episódio aberto, Voltar leva à lista de episódios.
+      canPop: !Device.isTv || _episode == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeEpisode();
+      },
+      child: Scaffold(
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            // TVs têm ~960 de largura: também usam as duas colunas.
+            final wide = constraints.maxWidth >= 900;
+            final compact = constraints.maxWidth < 640;
+            final safe = MediaQuery.paddingOf(context);
+            final info = _InfoColumn(
+              name: meta?.name ?? widget.name,
+              logo: meta?.logo,
+              preview: widget.preview,
+              meta: meta,
+              error: _metaError,
+              primaryNode: _primaryNode,
+              primaryLabel: _primaryLabel,
+              onPrimary: meta == null && !_loadingStreams ? null : _primaryAction,
+              primaryBusy: !_isSeries && _loadingStreams,
+              onTrailer: meta?.trailerYtId == null ? null : () => _openTrailer(meta!.trailerYtId!),
+              episode: _episode,
+            );
+            final panel = _SidePanel(
+              child: _isSeries && _episode == null ? _episodesPanel(meta!) : _streamsPanel(),
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                _Backdrop(url: background),
+                if (wide)
+                  Row(
+                    children: [
+                      Expanded(child: _tvArea(_onInfoKey, info)),
+                      SizedBox(
+                        width: constraints.maxWidth >= 1100 ? 420 : 370,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            0,
+                            Device.isTv ? 24 : 72,
+                            Device.isTv ? 32 : 20,
+                            Device.isTv ? 24 : 20,
+                          ),
+                          child: panel,
+                        ),
                       ),
+                    ],
+                  )
+                else
+                  ListView(
+                    padding: EdgeInsets.zero,
+                    children: [
+                      info,
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          compact ? 12 : 20,
+                          0,
+                          compact ? 12 : 20,
+                          24 + safe.bottom,
+                        ),
+                        child: SizedBox(
+                          height: (constraints.maxHeight * 0.85).clamp(320.0, 760.0),
+                          child: panel,
+                        ),
+                      ),
+                    ],
+                  ),
+                // TV: o controle já tem Voltar.
+                if (!Device.isTv)
+                  Positioned(
+                    top: 14 + safe.top,
+                    left: 14 + safe.left,
+                    child: IconButton.filledTonal(
+                      tooltip: 'Voltar',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(Icons.arrow_back_rounded),
                     ),
-                  ],
-                ),
-              Positioned(
-                top: 14 + safe.top,
-                left: 14 + safe.left,
-                child: IconButton.filledTonal(
-                  tooltip: 'Voltar',
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  icon: const Icon(Icons.arrow_back_rounded),
-                ),
-              ),
-            ],
-          );
-        },
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
+  }
+
+  Future<void> _pickSeason(List<int> seasons, String Function(int) name) async {
+    final picked = await showOptions<int>(
+      context,
+      title: 'Temporada',
+      options: [for (final s in seasons) AppOption(s, name(s), selected: s == _season)],
+    );
+    if (picked != null && mounted) setState(() => _season = picked);
   }
 
   // ---------- Painel: episódios ----------
@@ -456,84 +606,121 @@ class _DetailPageState extends State<DetailPage> {
         .toList();
     String seasonName(int s) => s == 0 ? 'Especiais' : 'Temporada $s';
 
+    final list = ListView.builder(
+      controller: Device.isTv ? _episodesScroll : null,
+      // Guarda a rolagem: ao voltar das fontes, a lista está onde estava.
+      key: PageStorageKey('$_season/$q'),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      itemCount: episodes.length,
+      itemBuilder: (context, i) => _EpisodeRow(
+        episode: episodes[i],
+        focusNode: !Device.isTv
+            ? null
+            : episodes[i].id == _lastEpisode
+            ? _episodeNode
+            : i == 0
+            ? _firstNode
+            : null,
+        onTap: () => _openEpisode(episodes[i]),
+      ),
+    );
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-          child: Row(
-            children: [
-              IconButton.filledTonal(
-                tooltip: 'Temporada anterior',
-                onPressed: index > 0 ? () => setState(() => _season = seasons[index - 1]) : null,
-                icon: const Icon(Icons.chevron_left_rounded),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: PopupMenuButton<int>(
-                  tooltip: 'Escolher temporada',
-                  onSelected: (s) => setState(() => _season = s),
-                  itemBuilder: (_) => [
-                    for (final s in seasons) PopupMenuItem(value: s, child: Text(seasonName(s))),
-                  ],
-                  child: Container(
-                    height: 44,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            seasonName(_season ?? seasons.first),
-                            style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+        _tvArea(
+          _onHeadKey,
+          node: _headArea,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            child: Row(
+              children: [
+                IconButton.filledTonal(
+                  tooltip: 'Temporada anterior',
+                  onPressed: index > 0 ? () => setState(() => _season = seasons[index - 1]) : null,
+                  icon: const Icon(Icons.chevron_left_rounded),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Device.isTv
+                      ? FocusTile(
+                          focusNode: _headNode,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          radius: 22,
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          onTap: () => _pickSeason(seasons, seasonName),
+                          builder: (context, _) => Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  seasonName(_season ?? seasons.first),
+                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              const Icon(Icons.arrow_drop_down_rounded),
+                            ],
+                          ),
+                        )
+                      : PopupMenuButton<int>(
+                          tooltip: 'Escolher temporada',
+                          onSelected: (s) => setState(() => _season = s),
+                          itemBuilder: (_) => [
+                            for (final s in seasons) PopupMenuItem(value: s, child: Text(seasonName(s))),
+                          ],
+                          child: Container(
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    seasonName(_season ?? seasons.first),
+                                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                const Icon(Icons.arrow_drop_down_rounded),
+                              ],
+                            ),
                           ),
                         ),
-                        const Icon(Icons.arrow_drop_down_rounded),
-                      ],
-                    ),
-                  ),
+                ),
+                const SizedBox(width: 6),
+                IconButton.filledTonal(
+                  tooltip: 'Próxima temporada',
+                  onPressed: index >= 0 && index < seasons.length - 1
+                      ? () => setState(() => _season = seasons[index + 1])
+                      : null,
+                  icon: const Icon(Icons.chevron_right_rounded),
+                ),
+              ],
+            ),
+          ),
+        ),
+        // TV: o teclado abriria só de o controle passar pelo campo.
+        if (!Device.isTv)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: TextField(
+              onChanged: (v) => setState(() => _episodeQuery = v),
+              decoration: InputDecoration(
+                hintText: 'Pesquisar episódios',
+                suffixIcon: const Icon(Icons.search_rounded, size: 20),
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white.withValues(alpha: 0.06),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(22),
+                  borderSide: BorderSide.none,
                 ),
               ),
-              const SizedBox(width: 6),
-              IconButton.filledTonal(
-                tooltip: 'Próxima temporada',
-                onPressed: index >= 0 && index < seasons.length - 1
-                    ? () => setState(() => _season = seasons[index + 1])
-                    : null,
-                icon: const Icon(Icons.chevron_right_rounded),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          child: TextField(
-            onChanged: (v) => setState(() => _episodeQuery = v),
-            decoration: InputDecoration(
-              hintText: 'Pesquisar episódios',
-              suffixIcon: const Icon(Icons.search_rounded, size: 20),
-              isDense: true,
-              filled: true,
-              fillColor: Colors.white.withValues(alpha: 0.06),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(22),
-                borderSide: BorderSide.none,
-              ),
             ),
           ),
-        ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: Motion.medium,
-            child: ListView.builder(
-              key: ValueKey('$_season/$q'),
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              itemCount: episodes.length,
-              itemBuilder: (context, i) =>
-                  _EpisodeRow(episode: episodes[i], onTap: () => _openEpisode(episodes[i])),
-            ),
+          child: _tvArea(
+            _onListKey,
+            Device.isTv ? list : AnimatedSwitcher(duration: Motion.medium, child: list),
           ),
         ),
       ],
@@ -574,14 +761,16 @@ class _DetailPageState extends State<DetailPage> {
       );
     } else {
       final groups = _streams!.where((g) => _addonFilter == null || g.addonId == _addonFilter).toList();
+      final first = groups.expand((g) => g.error == null ? g.streams : const <api.StreamItem>[]).firstOrNull;
       final flat = _sortBest && (_ranks != null || _preferPt);
       body = flat
           ? ListView(
               padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
               children: [
-                for (final (g, s) in _bestOrder(groups))
+                for (final (i, (g, s)) in _bestOrder(groups).indexed)
                   _StreamRow(
                     stream: s,
+                    focusNode: Device.isTv && i == 0 ? _streamNode : null,
                     addonName: g.addonName,
                     rank: _rankOf(s),
                     ranking: _ranking,
@@ -619,7 +808,13 @@ class _DetailPageState extends State<DetailPage> {
                     )
                   else
                     for (final s in g.streams)
-                      _StreamRow(stream: s, rank: _rankOf(s), ranking: _ranking, onPlay: () => _play(s)),
+                      _StreamRow(
+                        stream: s,
+                        focusNode: Device.isTv && identical(s, first) ? _streamNode : null,
+                        rank: _rankOf(s),
+                        ranking: _ranking,
+                        onPlay: () => _play(s),
+                      ),
                 ],
               ],
             );
@@ -632,7 +827,7 @@ class _DetailPageState extends State<DetailPage> {
           padding: const EdgeInsets.fromLTRB(8, 10, 12, 6),
           child: Row(
             children: [
-              if (ep != null && !isCompact(context))
+              if (ep != null && !isCompact(context) && !Device.isTv)
                 IconButton(
                   tooltip: 'Voltar aos episódios',
                   onPressed: _closeEpisode,
@@ -654,51 +849,58 @@ class _DetailPageState extends State<DetailPage> {
           ),
         ),
         if ((_streams?.isNotEmpty ?? false))
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-            child: LayoutBuilder(
-              builder: (context, c) {
-                final toggles = [
-                  _PtToggle(on: _preferPt, onChanged: _setPreferPt),
-                  const SizedBox(width: 8),
-                  _SortToggle(
-                    best: _sortBest,
-                    busy: _ranking,
-                    onChanged: (v) => setState(() => _sortBest = v),
-                  ),
-                ];
-                // Filtro por addon (só quando há mais de um com resultado).
-                final filter = _streams!.length > 1 ? _addonFilterButton(theme) : null;
-                // Painel estreito (celular, TV): o filtro ganha uma linha só dele.
-                if (c.maxWidth < 380 && filter != null) {
-                  return Column(
+          _tvArea(
+            _onHeadKey,
+            node: _headArea,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final toggles = [
+                    _PtToggle(on: _preferPt, onChanged: _setPreferPt),
+                    const SizedBox(width: 8),
+                    _SortToggle(
+                      best: _sortBest,
+                      busy: _ranking,
+                      onChanged: (v) => setState(() => _sortBest = v),
+                    ),
+                  ];
+                  // Filtro por addon (só quando há mais de um com resultado).
+                  final filter = _streams!.length > 1 ? _addonFilterButton(theme) : null;
+                  // Painel estreito (celular, TV): o filtro ganha uma linha só dele.
+                  if (c.maxWidth < 380 && filter != null) {
+                    return Column(
+                      children: [
+                        filter,
+                        const SizedBox(height: 8),
+                        Row(mainAxisAlignment: MainAxisAlignment.end, children: toggles),
+                      ],
+                    );
+                  }
+                  return Row(
                     children: [
-                      filter,
-                      const SizedBox(height: 8),
-                      Row(mainAxisAlignment: MainAxisAlignment.end, children: toggles),
+                      if (filter != null) Expanded(child: filter) else const Spacer(),
+                      const SizedBox(width: 8),
+                      ...toggles,
                     ],
                   );
-                }
-                return Row(
-                  children: [
-                    if (filter != null) Expanded(child: filter) else const Spacer(),
-                    const SizedBox(width: 8),
-                    ...toggles,
-                  ],
-                );
-              },
+                },
+              ),
             ),
           ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: Motion.medium,
-            child: KeyedSubtree(
-              key: ValueKey(
-                '${ep?.id}/$_loadingStreams/${_streams?.length}/$_streamsError/$_addonFilter/$_sortBest/${_ranks != null}/$_preferPt',
-              ),
-              child: body,
-            ),
-          ),
+          // TV: sem a troca suave, que deixaria a mesma fonte duas vezes na tela.
+          child: Device.isTv
+              ? Focus(focusNode: _streamsArea, onKeyEvent: _onListKey, child: body)
+              : AnimatedSwitcher(
+                  duration: Motion.medium,
+                  child: KeyedSubtree(
+                    key: ValueKey(
+                      '${ep?.id}/$_loadingStreams/${_streams?.length}/$_streamsError/$_addonFilter/$_sortBest/${_ranks != null}/$_preferPt',
+                    ),
+                    child: body,
+                  ),
+                ),
         ),
       ],
     );
@@ -721,16 +923,17 @@ class _DetailPageState extends State<DetailPage> {
                   : _streams!.firstWhere((g) => g.addonId == _addonFilter).addonName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
           ),
           const Icon(Icons.arrow_drop_down_rounded),
         ],
       ),
     );
-    if (isCompact(context)) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(22),
+    if (isCompact(context) || Device.isTv) {
+      return FocusTile(
+        radius: 22,
+        padding: EdgeInsets.zero,
         onTap: () async {
           final pick = await showOptions<String>(
             context,
@@ -747,7 +950,7 @@ class _DetailPageState extends State<DetailPage> {
           );
           if (pick != null && mounted) setState(() => _addonFilter = pick.isEmpty ? null : pick);
         },
-        child: box,
+        builder: (_, _) => box,
       );
     }
     // '' = todos: o menu trata `null` como "cancelou" e não avisaria a escolha.
@@ -777,16 +980,18 @@ class _PtToggle extends StatelessWidget {
       message: on
           ? 'Dublados e com áudio em português no topo. Toque para desligar.'
           : 'Toque para pôr os dublados e com áudio em português no topo.',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(22),
+      child: FocusTile(
+        radius: 22,
+        padding: EdgeInsets.zero,
         onTap: () => onChanged(!on),
-        child: AnimatedContainer(
-          duration: Motion.fast,
+        builder: (context, c) => Container(
           height: 44,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
-            color: on
+            color: c.focused
+                ? Colors.transparent
+                : on
                 ? const Color(0xFF1F9D55).withValues(alpha: 0.28)
                 : Colors.white.withValues(alpha: 0.08),
             border: Border.all(
@@ -867,16 +1072,20 @@ class _SortToggle extends StatelessWidget {
       message: best
           ? 'Ordenado pela disponibilidade real (trackers + histórico). Toque para a ordem do addon.'
           : 'Ordem do addon. Toque para ordenar pelos melhores.',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(22),
+      child: FocusTile(
+        radius: 22,
+        padding: EdgeInsets.zero,
         onTap: () => onChanged(!best),
-        child: AnimatedContainer(
-          duration: Motion.fast,
+        builder: (context, c) => Container(
           height: 44,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
-            color: best ? Colors.white.withValues(alpha: 0.16) : Colors.white.withValues(alpha: 0.08),
+            color: c.focused
+                ? Colors.transparent
+                : best
+                ? Colors.white.withValues(alpha: 0.16)
+                : Colors.white.withValues(alpha: 0.08),
             border: Border.all(color: best ? Colors.white.withValues(alpha: 0.3) : Colors.transparent),
           ),
           child: Row(
@@ -949,6 +1158,7 @@ class _InfoColumn extends StatelessWidget {
     required this.preview,
     required this.meta,
     required this.error,
+    required this.primaryNode,
     required this.primaryLabel,
     required this.onPrimary,
     required this.primaryBusy,
@@ -961,6 +1171,7 @@ class _InfoColumn extends StatelessWidget {
   final api.MetaItem? preview;
   final api.MetaDetail? meta;
   final String? error;
+  final FocusNode primaryNode;
   final String primaryLabel;
   final VoidCallback? onPrimary;
   final bool primaryBusy;
@@ -1117,7 +1328,7 @@ class _InfoColumn extends StatelessWidget {
             spacing: 12,
             runSpacing: 12,
             children: [
-              _PrimaryButton(label: primaryLabel, busy: primaryBusy, onPressed: onPrimary),
+              _PrimaryButton(node: primaryNode, label: primaryLabel, busy: primaryBusy, onPressed: onPrimary),
               if (onTrailer != null)
                 _PillButton(icon: Icons.movie_creation_outlined, label: 'Trailer', onPressed: onTrailer!),
             ],
@@ -1241,17 +1452,24 @@ class _ChipLine extends StatelessWidget {
 }
 
 class _PrimaryButton extends StatelessWidget {
-  const _PrimaryButton({required this.label, required this.busy, required this.onPressed});
+  const _PrimaryButton({
+    required this.node,
+    required this.label,
+    required this.busy,
+    required this.onPressed,
+  });
 
   final String label;
+  final FocusNode node;
   final bool busy;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     return FilledButton.icon(
+      focusNode: node,
       style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 54),
+        minimumSize: Size(0, Device.isTv ? 48 : 54),
         padding: const EdgeInsets.symmetric(horizontal: 28),
         textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
@@ -1278,8 +1496,9 @@ class _PillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return FilledButton.tonalIcon(
       style: FilledButton.styleFrom(
-        backgroundColor: Colors.white.withValues(alpha: 0.1),
-        foregroundColor: Colors.white,
+        // Na TV, as cores vêm do tema: em foco, branco.
+        backgroundColor: Device.isTv ? null : Colors.white.withValues(alpha: 0.1),
+        foregroundColor: Device.isTv ? null : Colors.white,
         minimumSize: const Size(0, 54),
         padding: const EdgeInsets.symmetric(horizontal: 22),
         textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
@@ -1304,7 +1523,9 @@ class _SidePanel extends StatelessWidget {
 }
 
 class _EpisodeRow extends StatefulWidget {
-  const _EpisodeRow({required this.episode, required this.onTap});
+  const _EpisodeRow({required this.episode, required this.onTap, this.focusNode});
+
+  final FocusNode? focusNode;
 
   final api.Episode episode;
   final VoidCallback onTap;
@@ -1321,6 +1542,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
     final theme = Theme.of(context);
     final ep = widget.episode;
     return Pressable(
+      focusNode: widget.focusNode,
       onHighlight: (v) => setState(() => _hover = v),
       onTap: widget.onTap,
       child: AnimatedContainer(
@@ -1329,7 +1551,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: _hover ? Colors.white.withValues(alpha: 0.07) : Colors.transparent,
+          color: _hover ? Colors.white.withValues(alpha: Device.isTv ? 0.2 : 0.07) : Colors.transparent,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Row(
@@ -1390,8 +1612,10 @@ class _StreamRow extends StatefulWidget {
     this.rank,
     this.ranking = false,
     this.addonName,
+    this.focusNode,
   });
 
+  final FocusNode? focusNode;
   final api.StreamItem stream;
   final VoidCallback onPlay;
 
@@ -1416,6 +1640,7 @@ class _StreamRowState extends State<_StreamRow> {
     final theme = Theme.of(context);
     final s = widget.stream;
     return Pressable(
+      focusNode: widget.focusNode,
       onHighlight: (v) => setState(() => _hover = v),
       onTap: widget.onPlay,
       child: AnimatedContainer(
@@ -1424,7 +1649,7 @@ class _StreamRowState extends State<_StreamRow> {
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
         decoration: BoxDecoration(
-          color: _hover ? Colors.white.withValues(alpha: 0.1) : Colors.white.withValues(alpha: 0.04),
+          color: Colors.white.withValues(alpha: _hover ? (Device.isTv ? 0.2 : 0.1) : 0.04),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: _hover ? Colors.white.withValues(alpha: 0.2) : Colors.transparent),
         ),

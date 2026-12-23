@@ -176,11 +176,11 @@ class WatchHistory extends ChangeNotifier {
   }
 
   /// Tempo assistido que já basta para entrar na lista, mesmo no começo do vídeo.
-  static const minWatched = Duration(seconds: 60);
+  static const minWatched = Duration(seconds: 5);
 
   /// Guarda o progresso.
   /// - Quase no fim (92%): conta como visto e sai da lista.
-  /// - Entra se passou de 30 s do vídeo **ou** se assistiu pelo menos 1 min
+  /// - Entra se passou de 30 s do vídeo **ou** se assistiu pelo menos 5 s
   ///   (quem volta ao começo de propósito também fica na lista).
   /// - Antes disso não mexe em nada: em especial, não apaga a entrada que já
   ///   existia (ao retomar, o vídeo passa por 0:00 antes de pular para onde parou).

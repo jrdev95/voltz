@@ -32,7 +32,7 @@ extension _SettingsEdits on _SettingsPageState {
   }
 
   Future<void> _typeSpeed(BuildContext context, String title, TextEditingController field) async {
-    final typed = await _askText(
+    final typed = await askText(
       context,
       title: title,
       label: 'KB por segundo',
@@ -77,7 +77,7 @@ extension _SettingsEdits on _SettingsPageState {
   }
 
   Future<void> _editPort(BuildContext context) async {
-    final typed = await _askText(
+    final typed = await askText(
       context,
       title: 'Porta BitTorrent',
       label: 'Porta (0 = aleatória)',
@@ -89,7 +89,7 @@ extension _SettingsEdits on _SettingsPageState {
   }
 
   Future<void> _editFolder(BuildContext context) async {
-    final typed = await _askText(
+    final typed = await askText(
       context,
       title: 'Pasta do cache',
       label: r'Vazio = pasta do app. Ex.: D:\Videos',
