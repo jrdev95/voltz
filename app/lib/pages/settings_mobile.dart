@@ -132,7 +132,7 @@ class _MobileSettings extends StatelessWidget {
             ],
           ),
           SettingGroup(
-            title: 'Sobre o Voltz Cine',
+            title: 'Sobre o VoltzCine',
             children: [
               SettingRow(
                 icon: Icons.system_update_rounded,

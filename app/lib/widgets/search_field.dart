@@ -10,12 +10,14 @@ class SearchField extends StatelessWidget {
     required this.onSubmitted,
     required this.onChanged,
     required this.onClear,
+    this.fill = const Color(0xD92C2C2C),
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onSubmitted;
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
+  final Color fill;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +38,7 @@ class SearchField extends StatelessWidget {
         hintText: 'Buscar ou colar link',
         hintStyle: const TextStyle(color: Colors.white60),
         filled: true,
-        fillColor: const Color(0xD92C2C2C),
+        fillColor: fill,
         contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: desktop ? 12 : 16),
         border: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide.none),
         enabledBorder: OutlineInputBorder(borderRadius: radius, borderSide: BorderSide.none),

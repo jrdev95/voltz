@@ -260,7 +260,7 @@ class VoltzApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Voltz Cine',
+      title: 'VoltzCine',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       theme: _theme(),
@@ -420,15 +420,17 @@ class _AppShellState extends State<AppShell> {
 
   Widget _topNav() {
     return TopNav(
-      labels: const {0: 'Início', 1: 'Addons'},
+      items: {0: _navItems[0], 1: _navItems[1], _settingsTab: _navItems[_settingsTab]},
       selected: _index,
       onSelect: (i) {
         if (i == 0 && _index == 0) _home.currentState?.goTop();
         _select(i);
       },
       solid: _index == 0 ? _homeScrolled : _solid,
-      search: SearchField(
+      search: (overImage) => SearchField(
         controller: _search,
+        // Sobre a imagem, translúcida: é o que deixa o desfoque aparecer.
+        fill: overImage ? const Color(0x99383838) : const Color(0xFF2C2C2C),
         onChanged: (t) {
           if (_index != 0 && t.isNotEmpty) _select(0);
           _home.currentState?.onTyping(t);
@@ -439,20 +441,6 @@ class _AppShellState extends State<AppShell> {
         },
         onClear: () => _home.currentState?.clearSearch(),
       ),
-      actions: [
-        if (_index == 0)
-          TopNavAction(
-            icon: Icons.refresh_rounded,
-            tooltip: 'Recarregar catálogos',
-            onPressed: () => _home.currentState?.refresh(),
-          ),
-        TopNavAction(
-          icon: Icons.settings_outlined,
-          tooltip: 'Ajustes',
-          selected: _index == _settingsTab,
-          onPressed: () => _select(_settingsTab),
-        ),
-      ],
     );
   }
 
@@ -489,7 +477,7 @@ class _AppShellState extends State<AppShell> {
       ),
       const TrackerStatusPage(),
       DashboardPage(key: ValueKey(_dashboardRevision)),
-      SettingsPage(onReloadCatalogs: Device.isTv ? () => _home.currentState?.refresh() : null),
+      SettingsPage(onReloadCatalogs: Device.isPhone ? null : () => _home.currentState?.refresh()),
     ];
     final body = Stack(
       fit: StackFit.expand,

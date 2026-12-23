@@ -3,7 +3,7 @@
 #   .\installer\medir-rolagem.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-if (Get-Process Voltz -ErrorAction SilentlyContinue) { throw 'Feche o Voltz Cine antes de medir.' }
+if (Get-Process Voltz -ErrorAction SilentlyContinue) { throw 'Feche o VoltzCine antes de medir.' }
 Push-Location (Join-Path $root 'app')
 try {
     flutter build windows --release

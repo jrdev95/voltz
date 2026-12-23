@@ -6,6 +6,7 @@ import '../player/watch_history.dart';
 import '../util/device.dart';
 import 'common.dart';
 import 'panel.dart';
+import 'player_controls.dart' show formatClock;
 import 'pressable.dart';
 import 'side_nav.dart' show accent;
 import 'smooth_scroll.dart';
@@ -134,9 +135,12 @@ class _ContinueCard extends StatefulWidget {
 
 class _ContinueCardState extends State<_ContinueCard> {
   bool _hover = false;
+  bool _nameHover = false;
 
   void _resume() {
     final e = widget.entry;
+    // Por baixo do vídeo vai a página do título: é nela que o Voltar cai.
+    _details(behindPlayer: true);
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PlayerPage(
@@ -150,28 +154,33 @@ class _ContinueCardState extends State<_ContinueCard> {
     );
   }
 
-  /// "T2E1 · faltam 50 min".
-  String get _subtitle {
+  /// "T1 EP1  16:10": o episódio (em séries) e onde parou.
+  String get _stoppedAt {
     final e = widget.entry;
     final t = e.target;
-    final remaining = e.durationMs - e.positionMs;
-    final left = Duration(milliseconds: remaining < 0 ? 0 : remaining);
     return [
-      if (t.season != null && t.episode != null) 'T${t.season}E${t.episode}',
-      if (e.durationMs > 0)
-        'faltam ${_formatLeft(left)}'
-      else
-        'parou em ${_formatLeft(Duration(milliseconds: e.positionMs))}',
-    ].join('  ·  ');
+      if (t.season != null && t.episode != null) 'T${t.season} EP${t.episode}',
+      formatClock(Duration(milliseconds: e.positionMs)),
+    ].join('  ');
   }
 
-  /// Segurar a capa (toque longo ou OK no controle): detalhes e remover.
-  Future<void> _menu() async {
+  /// "Faltam 25 min", ou vazio se a duração não é conhecida.
+  String get _left {
+    final e = widget.entry;
+    if (e.durationMs <= 0) return '';
+    final ms = e.durationMs - e.positionMs;
+    return 'Faltam ${_formatLeft(Duration(milliseconds: ms < 0 ? 0 : ms))}';
+  }
+
+  /// Os 3 pontos, segurar a capa (toque longo ou OK no controle) ou o botão
+  /// direito do mouse. O menu abre em [at], ou embaixo do botão de [anchor].
+  Future<void> _menu({BuildContext? anchor, Offset? at}) async {
     final t = widget.entry.target;
     final theme = Theme.of(context);
     final code = t.season != null && t.episode != null ? ' T${t.season}E${t.episode}' : '';
     final pick = await showOptions<String>(
-      context,
+      anchor ?? context,
+      at: at,
       title: t.name,
       header: Row(
         children: [
@@ -192,7 +201,7 @@ class _ContinueCardState extends State<_ContinueCard> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  _subtitle,
+                  [_stoppedAt, if (_left.isNotEmpty) _left].join('  ·  '),
                   style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
               ],
@@ -212,7 +221,7 @@ class _ContinueCardState extends State<_ContinueCard> {
     if (pick == 'remove') WatchHistory.instance.remove(t.metaId);
   }
 
-  void _details() {
+  void _details({bool behindPlayer = false}) {
     final t = widget.entry.target;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -221,7 +230,7 @@ class _ContinueCardState extends State<_ContinueCard> {
           id: t.metaId,
           name: t.name,
           poster: t.poster,
-          initialVideoId: t.season != null ? t.videoId : null,
+          behindPlayer: behindPlayer,
         ),
       ),
     );
@@ -231,7 +240,7 @@ class _ContinueCardState extends State<_ContinueCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final e = widget.entry;
-    return _wide(theme, e, _subtitle);
+    return _wide(theme, e, _left);
   }
 
   Widget _wide(ThemeData theme, WatchEntry e, String subtitle) {
@@ -241,45 +250,68 @@ class _ContinueCardState extends State<_ContinueCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Pressable(
-            focusNode: widget.focusNode,
-            onHighlight: (v) => setState(() => _hover = v),
-            onLongPress: _menu,
-            onTap: _resume,
-            child: AnimatedScale(
-              scale: _hover && Device.isTv ? 1.05 : 1,
-              duration: Motion.fast,
-              curve: Motion.curve,
-              child: Container(
-                foregroundDecoration: tvRing(_hover, corner(16)),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(corner(16)),
-                  child: SizedBox(
-                    height: _wideHeight(context),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        NetImage(url: t.background ?? t.poster),
-                        ColoredBox(color: Color(_hover ? 0x59000000 : 0x26000000)),
-                        // Computador: o botão aparece com o mouse em cima.
-                        if (_hover || Device.isPhone)
-                          const Center(
-                            child: CircleAvatar(
-                              radius: 22,
-                              backgroundColor: Color(0x99141414),
-                              child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+          GestureDetector(
+            onSecondaryTapUp: (d) => _menu(at: d.globalPosition),
+            child: Pressable(
+              focusNode: widget.focusNode,
+              onHighlight: (v) => setState(() => _hover = v),
+              onLongPress: _menu,
+              onTap: _resume,
+              child: AnimatedScale(
+                scale: _hover && Device.isTv ? 1.05 : 1,
+                duration: Motion.fast,
+                curve: Motion.curve,
+                child: Container(
+                  foregroundDecoration: tvRing(_hover, corner(16)),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(corner(16)),
+                    child: SizedBox(
+                      height: _wideHeight(context),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          NetImage(url: t.background ?? t.poster),
+                          ColoredBox(color: Color(_hover ? 0x59000000 : 0x26000000)),
+                          // Computador: o botão aparece com o mouse em cima.
+                          if (_hover || Device.isPhone)
+                            const Center(
+                              child: CircleAvatar(
+                                radius: 22,
+                                backgroundColor: Color(0x99141414),
+                                child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                              ),
+                            ),
+                          Positioned(
+                            left: 8,
+                            bottom: 12,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xCC141414),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                _stoppedAt,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
                             ),
                           ),
-                        Align(
-                          alignment: Alignment.bottomCenter,
-                          child: LinearProgressIndicator(
-                            value: e.progress,
-                            minHeight: 4,
-                            color: accent,
-                            backgroundColor: Colors.white24,
+                          Align(
+                            alignment: Alignment.bottomCenter,
+                            child: LinearProgressIndicator(
+                              value: e.progress,
+                              minHeight: 4,
+                              color: accent,
+                              backgroundColor: Colors.white24,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -290,30 +322,41 @@ class _ContinueCardState extends State<_ContinueCard> {
           Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      t.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                    ),
-                  ],
+                // TV: o controle já tem a capa; aqui seria um foco a mais.
+                child: Pressable(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: Device.isTv ? null : _details,
+                  onHighlight: (v) => setState(() => _nameHover = v),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          decoration: _nameHover ? TextDecoration.underline : null,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               // TV: segurar OK abre as opções.
               if (!Device.isTv)
-                IconButton(
-                  tooltip: 'Opções',
-                  onPressed: _menu,
-                  icon: const Icon(Icons.more_vert_rounded, size: 20, color: Colors.white70),
+                Builder(
+                  builder: (button) => IconButton(
+                    tooltip: 'Opções',
+                    onPressed: () => _menu(anchor: button),
+                    icon: const Icon(Icons.more_vert_rounded, size: 20, color: Colors.white70),
+                  ),
                 ),
             ],
           ),

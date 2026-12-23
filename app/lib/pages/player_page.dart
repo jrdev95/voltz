@@ -67,17 +67,24 @@ class _PlayerPageState extends State<PlayerPage> {
   // Tela de carregamento: some quando o primeiro quadro do vídeo aparece.
   double _progress = 0.03;
   bool _videoShown = false;
-  bool _resumeChecked = false;
-  Duration? _resumeAt; // ponto de onde o vídeo continua
+  Duration? _resumeAt; // ponto de onde o vídeo continua, até chegar nele
+  int _resumeTries = 0;
+  final _sinceResumeTry = Stopwatch();
+  Duration _lastPosition = Duration.zero; // última na tela, para guardar
   bool _inHistory = false;
   final _subs = <StreamSubscription<Object?>>[];
   Timer? _saveTimer;
   Timer? _decoderTimer;
   bool _slowFormatWarned = false;
 
+  // Botão Home, TV desligada, app fechado pelo sistema: aqui a tela não chega a
+  // fechar, então o ponto é guardado ao sair da frente.
+  late final _lifecycle = AppLifecycleListener(onHide: _saveProgress);
+
   @override
   void initState() {
     super.initState();
+    _lifecycle;
     _MobileScreen.enter();
     _start();
     _findNext();
@@ -214,10 +221,16 @@ class _PlayerPageState extends State<PlayerPage> {
         _bump(0.45 + 0.5 * (ahead.inMilliseconds / 4000).clamp(0.0, 1.0));
       }),
     );
-    _subs.add(stream.duration.listen((_) => _maybeResume()));
+    // Pausou: guarda o ponto exato.
+    _subs.add(
+      stream.playing.listen((playing) {
+        if (!playing) _saveProgress();
+      }),
+    );
     _subs.add(
       stream.position.listen((pos) {
-        if (!_videoShown && pos > Duration.zero && !_player.state.buffering && !_beforeResume(pos)) {
+        if (!_reachedResume(pos)) return;
+        if (!_videoShown && pos > Duration.zero && !_player.state.buffering) {
           _metrics?.markFirstFrame();
           setState(() {
             _progress = 1;
@@ -225,6 +238,7 @@ class _PlayerPageState extends State<PlayerPage> {
           });
           _watchDecoder();
         }
+        if (_videoShown) _lastPosition = pos;
         // Entra no "Continuar assistindo" na hora, sem esperar o próximo salvamento.
         if (!_inHistory && (_metrics?.watched ?? Duration.zero) >= WatchHistory.minWatched) {
           _inHistory = true;
@@ -234,8 +248,10 @@ class _PlayerPageState extends State<PlayerPage> {
     );
     _metrics = PlaybackMetrics(_player, _sinceOpen)..attach();
     _hud.metrics = _metrics;
-    await _player.open(Media(url));
-    _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _saveProgress());
+    _resumeAt = _savedPosition();
+    // O arquivo já abre no ponto certo: nada do começo é baixado à toa.
+    await _player.open(Media(url, start: _resumeAt));
+    _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
   }
 
   /// TV: logo que o vídeo começa, e depois de vez em quando (ao voltar de outro
@@ -270,37 +286,52 @@ class _PlayerPageState extends State<PlayerPage> {
     });
   }
 
-  /// Volta para onde parou da última vez (se foi depois do começo e antes do fim).
-  void _maybeResume() {
+  /// Onde parou da última vez (se foi depois do começo e antes do fim).
+  Duration? _savedPosition() {
     final target = widget.target;
-    final duration = _player.state.duration;
-    if (_resumeChecked || target == null || duration <= Duration.zero) return;
-    _resumeChecked = true;
+    if (target == null) return null;
     final pos = WatchHistory.instance.resumePosition(target.videoId);
-    if (pos != null && pos >= WatchHistory.minWatched && pos < duration * WatchHistory.finishedAt) {
-      _resumeAt = pos;
-      _player.seek(pos);
-    }
+    return pos != null && pos >= WatchHistory.minWatched ? pos : null;
   }
 
-  /// Ainda no começo, a caminho do ponto de retomada: a tela de carregamento
-  /// fica, para não mostrar 0:00, sumir e carregar de novo. Se o arquivo não
-  /// deixa pular, o vídeo segue do início e a tela sai depois de 3 s.
-  bool _beforeResume(Duration pos) {
+  /// `false` enquanto o vídeo não está no ponto de retomada; a tela de
+  /// carregamento fica, e nada é guardado por cima do ponto certo.
+  ///
+  /// No Android, a saída de vídeo é refeita ao abrir e pode levar o vídeo de
+  /// volta para antes: aqui ele é mandado de novo. Se o arquivo não deixa
+  /// pular, segue de onde estiver depois de 3 tentativas.
+  bool _reachedResume(Duration pos) {
     final at = _resumeAt;
-    return at != null && at > const Duration(seconds: 20) && pos < const Duration(seconds: 3);
+    if (at == null) return true;
+    if (pos >= at - const Duration(seconds: 2)) {
+      _resumeAt = null;
+      return true;
+    }
+    if (_player.state.buffering || pos <= Duration.zero) return false;
+    if (!_sinceResumeTry.isRunning) {
+      // Dá um tempo para o próprio player chegar lá.
+      _sinceResumeTry.start();
+    } else if (_sinceResumeTry.elapsed >= const Duration(seconds: 1)) {
+      if (_resumeTries++ >= 3) {
+        _resumeAt = null;
+        return true;
+      }
+      _sinceResumeTry.reset();
+      _player.seek(at);
+    }
+    return false;
   }
 
   void _saveProgress() {
     final target = widget.target;
-    if (target == null || !_videoShown) return;
-    WatchHistory.instance.record(
-      target,
-      widget.stream,
-      _player.state.position,
-      _player.state.duration,
-      watched: _metrics?.watched ?? Duration.zero,
-    );
+    if (target == null || !_videoShown || _lastPosition <= Duration.zero) return;
+    final stream = widget.stream;
+    final position = _lastPosition;
+    final duration = _player.state.duration;
+    final watched = _metrics?.watched ?? Duration.zero;
+    void save() => WatchHistory.instance.record(target, stream, position, duration, watched: watched);
+    // Fechando a tela, espera ela sair: o Início não pode se redesenhar no meio.
+    _closing ? scheduleMicrotask(save) : save();
   }
 
   /// Manda as métricas para o histórico da fonte (só torrents que tocaram).
@@ -320,6 +351,7 @@ class _PlayerPageState extends State<PlayerPage> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _MobileScreen.leave();
     _closing = true;
     _saveProgress();

@@ -78,7 +78,7 @@ class _TvSettings extends StatelessWidget {
       'Armazenamento' => ('O que é baixado de um vídeo é apagado quando você sai dele.', _storage()),
       'Privacidade' => ('Tudo isto fica só neste aparelho.', _privacy()),
       'Sobre' => ('Versão, atualizações e desempenho.', _about(context)),
-      _ => ('Como o Voltz Cine escolhe e começa os vídeos.', _playback()),
+      _ => ('Como o VoltzCine escolhe e começa os vídeos.', _playback()),
     };
     return PageBody(
       key: ValueKey(open),
@@ -188,7 +188,7 @@ class _TvSettings extends StatelessWidget {
 
   List<Widget> _about(BuildContext context) => [
     TvRow(
-      title: 'Voltz Cine ${core.appVersion()}',
+      title: 'VoltzCine ${core.appVersion()}',
       about: 'Procura agora se há uma versão mais nova.',
       value: page._checkingUpdate ? 'Procurando…' : 'Procurar',
       onTap: page._checkingUpdate ? null : page._checkUpdate,

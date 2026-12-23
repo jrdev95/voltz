@@ -113,7 +113,7 @@ class AppError {
       return e(
         901,
         'Esta versão foi assinada com outra chave.',
-        'Desinstale o Voltz Cine deste aparelho e instale a versão nova.',
+        'Desinstale o VoltzCine deste aparelho e instale a versão nova.',
       );
     }
     if (has(['chegou corrompido', 'update.json', 'desviada para um endereço'])) {
@@ -127,7 +127,7 @@ class AppError {
       return e(
         903,
         'O aparelho não deixou instalar.',
-        'Permita instalar apps pelo Voltz Cine nas configurações do aparelho.',
+        'Permita instalar apps pelo VoltzCine nas configurações do aparelho.',
       );
     }
 

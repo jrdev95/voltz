@@ -209,7 +209,7 @@ class VoltzWordmark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'Voltz Cine',
+    label: 'VoltzCine',
     child: CustomPaint(
       size: Size(width, width * VoltzWord.height / VoltzWord.width),
       painter: _WordPainter(letterProgress),

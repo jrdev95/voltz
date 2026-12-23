@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'side_nav.dart' show accent;
 
-/// O símbolo do Voltz Cine: um V com um braço de fita de filme e um raio no
+/// O símbolo do VoltzCine: um V com um braço de fita de filme e um raio no
 /// corte entre os dois. O mesmo desenho dos ícones do app, numa grade de 108.
 abstract final class VoltzShape {
   /// Só o contorno, sem o raio nem os furos.
@@ -241,7 +241,7 @@ class VoltzMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: 'Voltz Cine',
+      label: 'VoltzCine',
       child: CustomPaint(size: Size.square(size), painter: const _MarkPainter()),
     );
   }

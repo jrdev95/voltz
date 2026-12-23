@@ -14,6 +14,14 @@ Future<T?> showPanel<T>({
   if (!isCompact(context)) {
     return showDialog<T>(context: context, builder: builder, barrierDismissible: barrierDismissible);
   }
+  return _showSheet(context: context, builder: builder, barrierDismissible: barrierDismissible);
+}
+
+Future<T?> _showSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+}) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
@@ -110,20 +118,23 @@ Future<T?> showOptions<T>(
   required String title,
   Widget? header,
   required List<AppOption<T>> options,
+  Offset? at,
 }) {
-  return showPanel<T>(
+  if (!Device.isAndroid && !isCompact(context)) return _menu(context, options, at);
+  // Celular deitado: também um painel de baixo.
+  final open = Device.isTv ? showPanel<T> : _showSheet<T>;
+  return open(
     context: context,
     builder: (context) {
       final theme = Theme.of(context);
-      final compact = isCompact(context);
       if (Device.isTv) return _tvOptions(context, title, options);
       final heading = Text(title, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700));
       final rows = [
         for (final o in options)
           ListTile(
             minTileHeight: 56,
-            contentPadding: EdgeInsets.symmetric(horizontal: compact ? 8 : 24),
-            shape: compact ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)) : null,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             iconColor: o.danger ? theme.colorScheme.error : Colors.white,
             textColor: o.danger ? theme.colorScheme.error : Colors.white,
             leading: o.icon == null ? null : Icon(o.icon),
@@ -132,9 +143,55 @@ Future<T?> showOptions<T>(
             onTap: () => Navigator.pop(context, o.value),
           ),
       ];
-      if (!compact) return SimpleDialog(title: heading, children: rows);
       return _SheetBody(children: [header ?? heading, const SizedBox(height: 16), ...rows]);
     },
+  );
+}
+
+const _menuRow = 40.0;
+
+/// Computador: um menu pequeno, colado no que foi clicado ([at], ou em cima do
+/// botão dono de [context]). Sem escurecer a tela nem repetir o título.
+Future<T?> _menu<T>(BuildContext context, List<AppOption<T>> options, Offset? at) {
+  final screen = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+  final box = context.findRenderObject()! as RenderBox;
+  // Em cima do botão, para não cobrir o que vem depois dele na página; embaixo
+  // só quando não cabe. A altura é a das linhas mais a margem do menu.
+  final height = options.length * _menuRow + 16;
+  final button = box.localToGlobal(Offset.zero, ancestor: screen);
+  final above = button.dy - height - 4;
+  final anchor = at != null
+      ? at & Size.zero
+      : Offset(button.dx, above >= 8 ? above : button.dy + box.size.height + 4) & Size(box.size.width, 0);
+  final red = Theme.of(context).colorScheme.error;
+  return showMenu<T>(
+    context: context,
+    position: RelativeRect.fromRect(anchor, Offset.zero & screen.size),
+    constraints: const BoxConstraints(minWidth: 200),
+    items: [
+      for (final o in options)
+        PopupMenuItem(
+          value: o.value,
+          height: _menuRow,
+          child: Row(
+            spacing: 12,
+            children: [
+              if (o.icon != null) Icon(o.icon, size: 19, color: o.danger ? red : Colors.white70),
+              Expanded(
+                child: Text(
+                  o.label,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: o.danger ? red : Colors.white,
+                  ),
+                ),
+              ),
+              if (o.selected) const Icon(Icons.check_rounded, size: 18),
+            ],
+          ),
+        ),
+    ],
   );
 }
 

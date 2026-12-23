@@ -1,4 +1,4 @@
-# Voltz Cine
+# VoltzCine
 
 App de filmes e séries para Windows, Android, Android TV e Linux. Usa addons
 compatíveis com o ecossistema Stremio, reproduz torrents enquanto baixa e

@@ -1,4 +1,4 @@
-# Números de erro do Voltz Cine
+# Números de erro do VoltzCine
 
 | Número | O que é | O que fazer |
 |---|---|---|
@@ -18,5 +18,5 @@
 | 801 | Valor recusado nos ajustes | A mensagem diz o que é aceito |
 | 901 | Atualização assinada com outra chave | Desinstalar o app e instalar a versão nova |
 | 902 | O arquivo da atualização não passou na conferência | Tentar de novo |
-| 903 | O aparelho não deixou instalar | Permitir instalar apps pelo Voltz Cine |
+| 903 | O aparelho não deixou instalar | Permitir instalar apps pelo VoltzCine |
 | 999 | Não identificado | Abrir "Detalhes" e anotar o texto |

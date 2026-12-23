@@ -4,6 +4,7 @@ import '../src/rust/api/settings.dart' as settings;
 import '../util/device.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
+import '../widgets/desk_rows.dart';
 import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 
@@ -49,10 +50,11 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     final s = _summary;
+    final desktop = !Device.isAndroid && !isCompact(context);
     final ok = s.sessions - s.failed;
     return Scaffold(
       body: PageBody(
-        maxWidth: 1080,
+        maxWidth: desktop ? 800 : 1080,
         children: [
           PageHeader(
             title: Device.isPhone || isCompact(context) ? 'Painel' : 'Estatísticas',
@@ -123,6 +125,14 @@ class _DashboardPageState extends State<DashboardPage> {
                     hint: 'somando as sessões',
                   ),
                 ];
+                if (desktop) {
+                  return Column(
+                    children: [
+                      for (final c in cards)
+                        DeskRow(title: c.label, about: _sentence(c.hint), control: DeskValue(c.value)),
+                    ],
+                  );
+                }
                 // Celular em pé: dois a dois, com a mesma altura em cada par.
                 if (isCompact(context)) {
                   return Column(
@@ -149,23 +159,31 @@ class _DashboardPageState extends State<DashboardPage> {
                 );
               },
             ),
-            const SizedBox(height: 24),
-            SectionCard(
-              icon: Icons.history_rounded,
-              title: 'Últimas sessões',
-              subtitle: Device.isTv
-                  ? 'OK em uma mostra os detalhes.'
-                  : Device.isPhone
-                  ? 'Toque em uma para ver detalhes.'
-                  : 'Passe o mouse para ver detalhes.',
-              child: Column(children: [for (final e in _sessions.take(60)) _SessionRow(entry: e)]),
-            ),
+            if (desktop) ...[
+              const SizedBox(height: 8),
+              const DeskGroup('Últimas sessões'),
+              for (final e in _sessions.take(60)) _SessionRow(entry: e),
+            ] else ...[
+              const SizedBox(height: 24),
+              SectionCard(
+                icon: Icons.history_rounded,
+                title: 'Últimas sessões',
+                subtitle: Device.isTv
+                    ? 'OK em uma mostra os detalhes.'
+                    : Device.isPhone
+                    ? 'Toque em uma para ver detalhes.'
+                    : 'Passe o mouse para ver detalhes.',
+                child: Column(children: [for (final e in _sessions.take(60)) _SessionRow(entry: e)]),
+              ),
+            ],
           ],
         ],
       ),
     );
   }
 }
+
+String _sentence(String s) => s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}.';
 
 String _num(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
 
@@ -268,6 +286,18 @@ class _SessionRow extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      );
+    }
+    if (!Device.isAndroid && !isCompact(context)) {
+      return Tooltip(
+        message: tip,
+        waitDuration: const Duration(milliseconds: 400),
+        child: DeskRow(
+          leading: CircleAvatar(radius: 4, backgroundColor: dot),
+          title: e.name,
+          about: chips.join(', '),
+          control: Text(relativeTime(e.startedAt.toInt()), style: muted),
         ),
       );
     }

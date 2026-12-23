@@ -8,9 +8,11 @@ import '../util/device.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
 import '../util/app_error.dart';
+import '../widgets/desk_rows.dart';
 import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 
+part 'trackers_desktop.dart';
 part 'trackers_tv.dart';
 
 /// Status da lista de trackers e trackers/listas personalizados.
@@ -84,6 +86,7 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
   @override
   Widget build(BuildContext context) {
     if (Device.isTv) return _TvTrackers(this);
+    if (!Device.isAndroid && !isCompact(context)) return _DesktopTrackers(this);
     final status = _status;
     final lastSuccess = status?.lastSuccess?.toInt();
     return Scaffold(
@@ -138,7 +141,7 @@ class _TrackerStatusPageState extends State<TrackerStatusPage> {
             const SectionCard(
               icon: Icons.tune_rounded,
               title: 'Trackers por vídeo',
-              subtitle: 'Quantos trackers do Voltz Cine entram em cada vídeo, além dos do addon.',
+              subtitle: 'Quantos trackers do VoltzCine entram em cada vídeo, além dos do addon.',
               child: _PresetPicker(),
             ),
             SectionCard(
@@ -521,7 +524,7 @@ class _Footer extends StatelessWidget {
         ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return Column(
       children: [
-        Text('Voltz Cine ${core.appVersion()}', style: style),
+        Text('VoltzCine ${core.appVersion()}', style: style),
         SelectableText(core.dataDir(), style: style),
       ],
     );

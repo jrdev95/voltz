@@ -8,9 +8,12 @@ import 'package:url_launcher/url_launcher.dart';
 import '../src/rust/api/app.dart' as core;
 import '../src/rust/api/update.dart' as api;
 import '../util/device.dart';
+import '../util/update_notes.dart';
 import '../util/update_schedule.dart';
 import 'common.dart';
 import 'panel.dart';
+import 'side_nav.dart' show accent;
+import 'voltz_mark.dart';
 
 const _releases = 'https://github.com/jrdev95/voltz/releases/latest';
 
@@ -149,37 +152,21 @@ Future<void> showAppUpdate(BuildContext context, api.AppUpdate update) async {
 Future<void> _showAppUpdate(BuildContext context, api.AppUpdate update) async {
   final go = await showPanel<bool>(
     context: context,
-    builder: (context) {
-      final theme = Theme.of(context);
-      final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-      final mb = (update.sizeBytes.toInt() / (1 << 20)).round();
-      return AppPanel(
-        icon: Icon(Icons.system_update_rounded, size: 40, color: theme.colorScheme.primary),
-        title: Text('Voltz Cine ${update.version} disponível', textAlign: TextAlign.center),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (update.notes.trim().isNotEmpty) ...[
-                Text(update.notes.trim(), style: theme.textTheme.bodyMedium?.copyWith(height: 1.5)),
-                const SizedBox(height: 16),
-              ],
-              Text('$mb MB. O app fecha para atualizar; seus dados continuam.', style: muted),
-            ],
-          ),
+    builder: (context) => _UpdatePanel(
+      title: 'Versão ${update.version}',
+      subtitle: 'Você está na ${core.appVersion()}',
+      body: _Notes(update.notes),
+      footnote:
+          '${(update.sizeBytes.toInt() / (1 << 20)).round()} MB. O app fecha para atualizar; seus dados continuam.',
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Depois')),
+        FilledButton(
+          autofocus: true,
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Atualizar agora'),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Depois')),
-          FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Atualizar agora'),
-          ),
-        ],
-      );
-    },
+      ],
+    ),
   );
   // Vale também para quem começa e cancela.
   _refused = update.version;
@@ -191,6 +178,160 @@ Future<void> _showAppUpdate(BuildContext context, api.AppUpdate update) async {
     return;
   }
   await _run(context);
+}
+
+/// A janela da atualização: uma faixa com a marca em cima, o conteúdo, e os
+/// botões numa linha própria. No celular em pé, um painel que sobe de baixo.
+class _UpdatePanel extends StatelessWidget {
+  const _UpdatePanel({
+    required this.title,
+    required this.subtitle,
+    required this.body,
+    required this.footnote,
+    required this.actions,
+  });
+
+  final String title;
+  final String subtitle;
+  final Widget body;
+  final String footnote;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    const muted = TextStyle(fontSize: 13, height: 1.4, color: Colors.white60);
+    final header = Row(
+      children: [
+        Container(
+          width: 56,
+          height: 56,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1A1C19),
+            borderRadius: BorderRadius.circular(corner(14)),
+            border: Border.all(color: Colors.white10),
+          ),
+          child: const VoltzMark(size: 36),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 2,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, height: 1.2)),
+              Text(
+                subtitle,
+                style: muted.copyWith(fontSize: 14, fontFeatures: const [FontFeature.tabularFigures()]),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+    if (isCompact(context)) {
+      return AppPanel(
+        title: header,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 20,
+          children: [
+            body,
+            Text(footnote, style: muted),
+          ],
+        ),
+        actions: actions,
+      );
+    }
+    const side = 28.0;
+    return Dialog(
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: 540,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              color: Colors.white.withValues(alpha: 0.04),
+              padding: const EdgeInsets.fromLTRB(side, 24, side, 22),
+              child: header,
+            ),
+            const Divider(height: 1, color: Colors.white10),
+            // Muitas novidades: só elas rolam, os botões ficam à vista.
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(side, 24, side, 24),
+                child: body,
+              ),
+            ),
+            const Divider(height: 1, color: Colors.white10),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(side, 18, 20, 18),
+              child: Row(
+                spacing: 8,
+                children: [
+                  Expanded(child: Text(footnote, style: muted)),
+                  const SizedBox(width: 8),
+                  ...actions,
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// O que mudou, separado por aparelho.
+class _Notes extends StatelessWidget {
+  const _Notes(this.notes);
+
+  final String notes;
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = groupNotes(notes);
+    if (groups.isEmpty) return const Text('Melhorias e correções.', style: TextStyle(fontSize: 15));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 22,
+      children: [
+        for (final (device, lines) in groups)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              // Só uma lista, sem aparelho: dispensa o título.
+              if (groups.length > 1 || device.isNotEmpty)
+                Text(
+                  device.isEmpty ? 'Em todos os aparelhos' : device,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
+                ),
+              for (final line in lines)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 5,
+                      height: 5,
+                      margin: const EdgeInsets.only(top: 8, left: 2, right: 13),
+                      decoration: const BoxDecoration(color: accent, shape: BoxShape.circle),
+                    ),
+                    Expanded(
+                      child: Text(
+                        line,
+                        style: const TextStyle(fontSize: 14.5, height: 1.45, color: Colors.white70),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+      ],
+    );
+  }
 }
 
 /// Android sempre; Windows só quando veio do instalador (que põe o
@@ -273,33 +414,25 @@ class _ProgressState extends State<_Progress> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final percent = (_value * 100).round();
-    return AppPanel(
-      title: Text(_installing ? 'Instalando…' : 'Baixando a atualização… $percent%'),
-      content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: LinearProgressIndicator(value: _installing ? null : _value, minHeight: 8),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              !_installing
-                  ? 'Se cancelar, o Voltz Cine oferece de novo na próxima vez que abrir.'
-                  : Device.isAndroid
-                  ? 'Confirme na tela do Android. Se ele pedir, permita instalar apps pelo Voltz Cine. '
-                        'O app fecha no fim: é só abrir de novo.'
-                  : 'O Voltz Cine vai fechar e abrir de novo sozinho.',
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-            ),
-          ],
+    return _UpdatePanel(
+      title: _installing ? 'Instalando' : 'Baixando a atualização',
+      subtitle: _installing ? 'Falta pouco' : '$percent%',
+      body: ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: LinearProgressIndicator(
+          value: _installing ? null : _value,
+          minHeight: 6,
+          color: accent,
+          backgroundColor: Colors.white12,
         ),
       ),
+      footnote: !_installing
+          ? 'Se cancelar, o VoltzCine oferece de novo na próxima vez que abrir.'
+          : Device.isAndroid
+          ? 'Confirme na tela do Android. Se ele pedir, permita instalar apps pelo VoltzCine. '
+                'O app fecha no fim: é só abrir de novo.'
+          : 'O VoltzCine vai fechar e abrir de novo sozinho.',
       actions: [
         TextButton(
           autofocus: true,

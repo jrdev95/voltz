@@ -74,7 +74,7 @@ class _DesktopSettings extends StatelessWidget {
       'Armazenamento' => ('O que é baixado de um vídeo é apagado quando você sai dele.', _storage(context)),
       'Privacidade' => ('Tudo isto fica só neste computador.', _privacy()),
       'Sobre' => ('Versão, atualizações e desempenho.', _about(context)),
-      _ => ('Como o Voltz Cine escolhe e começa os vídeos.', _playback()),
+      _ => ('Como o VoltzCine escolhe e começa os vídeos.', _playback()),
     };
     return PageBody(
       key: ValueKey(open),
@@ -90,32 +90,38 @@ class _DesktopSettings extends StatelessWidget {
   }
 
   List<Widget> _playback() => [
-    _DeskRow(
+    DeskRow(
       title: 'Português primeiro',
       about: 'Fontes dubladas no topo e áudio em português ao começar.',
       control: Switch(value: page._preferPt, onChanged: page._setPreferPt),
     ),
-    _DeskRow(
+    DeskRow(
       title: 'Verificar fontes',
       about: 'Consulta nos trackers os seeders reais de cada fonte antes de você escolher.',
       control: Switch(value: page._probe, onChanged: page._setProbe),
     ),
+    if (page.widget.onReloadCatalogs != null)
+      DeskRow(
+        title: 'Recarregar catálogos',
+        about: 'Busca de novo as fileiras da tela inicial.',
+        control: DeskValueButton(label: 'Recarregar', onPressed: page.widget.onReloadCatalogs),
+      ),
   ];
 
   List<Widget> _network(BuildContext context) => [
-    const _DeskGroup('Velocidade'),
-    _DeskRow(
+    const DeskGroup('Velocidade'),
+    DeskRow(
       title: 'Limite de download',
       about: 'Deixe sem limite para o vídeo carregar mais rápido.',
       control: _speedMenu(context, 'Limite de download', page._download),
     ),
-    _DeskRow(
+    DeskRow(
       title: 'Limite de envio',
       about: 'Quem envia costuma receber mais rápido. Limite só se a internet ficar lenta.',
       control: _speedMenu(context, 'Limite de envio', page._upload),
     ),
-    const _DeskGroup('Conexões'),
-    _DeskRow(
+    const DeskGroup('Conexões'),
+    DeskRow(
       title: 'Pares por vídeo',
       about: 'Mais pares dão mais reserva. Roteadores simples podem engasgar acima de 300.',
       control: Row(
@@ -147,20 +153,20 @@ class _DesktopSettings extends StatelessWidget {
         ],
       ),
     ),
-    _DeskRow(
+    DeskRow(
       title: 'Conectar também por UDP',
       about: 'O uTP, preferido por muitos programas de torrent, como o qBittorrent.',
       control: Switch(value: page._utp, onChanged: (v) => page._change(() => page._utp = v)),
     ),
-    _DeskRow(
+    DeskRow(
       title: 'Abrir porta no roteador',
       about: 'Mais pares conseguem se conectar a você. Usa UPnP.',
       control: Switch(value: page._upnp, onChanged: (v) => page._change(() => page._upnp = v)),
     ),
-    _DeskRow(
+    DeskRow(
       title: 'Porta BitTorrent',
       about: 'Escolha uma só se você mesmo abriu essa porta no roteador.',
-      control: _ValueButton(
+      control: DeskValueButton(
         label: page._int(page._port) == 0 ? 'Aleatória' : page._port.text,
         onPressed: () => page._editPort(context),
       ),
@@ -187,19 +193,19 @@ class _DesktopSettings extends StatelessWidget {
         for (final v in _speedChoices) PopupMenuItem(value: v, height: 40, child: Text(_speed(v))),
         const PopupMenuItem(value: -1, height: 40, child: Text('Outro valor…')),
       ],
-      child: _ValueBox(label: _speed(now), icon: Icons.expand_more_rounded),
+      child: DeskValueBox(label: _speed(now), icon: Icons.expand_more_rounded),
     );
   }
 
   List<Widget> _storage(BuildContext context) {
     final info = page._storage;
     return [
-      _DeskRow(
+      DeskRow(
         title: 'Pasta do cache',
         about: info?.cachePath ?? '',
-        control: _ValueButton(label: 'Mudar', onPressed: () => page._editFolder(context)),
+        control: DeskValueButton(label: 'Mudar', onPressed: () => page._editFolder(context)),
       ),
-      _DeskRow(
+      DeskRow(
         title: 'Ocupado agora',
         about: 'Um vídeo 4K pode ocupar vários GB enquanto você assiste.',
         control: Text(
@@ -208,35 +214,35 @@ class _DesktopSettings extends StatelessWidget {
         ),
       ),
       if (info != null)
-        _DeskRow(
+        DeskRow(
           title: 'Dados do app',
           about: info.dataDir,
-          control: _ValueButton(label: 'Abrir pasta', onPressed: () => page._openFolder(info.dataDir)),
+          control: DeskValueButton(label: 'Abrir pasta', onPressed: () => page._openFolder(info.dataDir)),
         ),
     ];
   }
 
   List<Widget> _privacy() => [
     for (final d in page._dataItems)
-      _DeskRow(
+      DeskRow(
         title: d.title.replaceAll('"', ''),
         about: d.subtitle,
-        control: _ValueButton(label: 'Apagar', onPressed: () => page._clear(d)),
+        control: DeskValueButton(label: 'Apagar', onPressed: () => page._clear(d)),
       ),
   ];
 
   List<Widget> _about(BuildContext context) => [
-    _DeskRow(
-      title: 'Voltz Cine ${core.appVersion()}',
+    DeskRow(
+      title: 'VoltzCine ${core.appVersion()}',
       about: 'Procura agora se há uma versão mais nova.',
-      control: _ValueButton(
+      control: DeskValueButton(
         label: page._checkingUpdate ? 'Procurando…' : 'Procurar',
         onPressed: page._checkingUpdate ? null : page._checkUpdate,
       ),
     ),
     ValueListenableBuilder(
       valueListenable: updateMode,
-      builder: (context, mode, _) => _DeskRow(
+      builder: (context, mode, _) => DeskRow(
         title: 'Procurar atualizações',
         about: 'Avisa quando sair uma versão nova; você decide se instala.',
         control: PopupMenuButton<UpdateMode>(
@@ -247,13 +253,13 @@ class _DesktopSettings extends StatelessWidget {
           itemBuilder: (_) => [
             for (final m in UpdateMode.values) PopupMenuItem(value: m, height: 40, child: Text(m.label)),
           ],
-          child: _ValueBox(label: mode.label, icon: Icons.expand_more_rounded),
+          child: DeskValueBox(label: mode.label, icon: Icons.expand_more_rounded),
         ),
       ),
     ),
     ValueListenableBuilder(
       valueListenable: maxFluidity,
-      builder: (context, on, _) => _DeskRow(
+      builder: (context, on, _) => DeskRow(
         title: 'Fluidez máxima',
         about: 'Em monitores acima de 100 Hz, usa cerca do dobro da placa de vídeo ao rolar.',
         control: Switch(value: on, onChanged: setMaxFluidity),
@@ -261,122 +267,11 @@ class _DesktopSettings extends StatelessWidget {
     ),
     ValueListenableBuilder(
       valueListenable: showFrameMeter,
-      builder: (context, on, _) => _DeskRow(
+      builder: (context, on, _) => DeskRow(
         title: 'Medidor de desempenho',
         about: 'Mostra num canto o tempo de cada quadro, até fechar o app.',
         control: Switch(value: on, onChanged: (v) => showFrameMeter.value = v),
       ),
     ),
   ];
-}
-
-/// Nome de um grupo de linhas.
-class _DeskGroup extends StatelessWidget {
-  const _DeskGroup(this.title);
-
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 4),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-      ),
-    );
-  }
-}
-
-/// Um ajuste: nome e explicação à esquerda, controle à direita.
-class _DeskRow extends StatelessWidget {
-  const _DeskRow({required this.title, required this.about, required this.control});
-
-  final String title;
-  final String about;
-  final Widget control;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      constraints: const BoxConstraints(minHeight: 72),
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.07))),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
-                if (about.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    about,
-                    style: TextStyle(fontSize: 13, height: 1.35, color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 32),
-          control,
-        ],
-      ),
-    );
-  }
-}
-
-/// A aparência comum do valor que se clica para mudar.
-class _ValueBox extends StatelessWidget {
-  const _ValueBox({required this.label, this.icon});
-
-  final String label;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 36,
-      padding: EdgeInsets.only(left: 14, right: icon == null ? 14 : 8),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 6,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-          if (icon != null) Icon(icon, size: 18, color: Colors.white70),
-        ],
-      ),
-    );
-  }
-}
-
-class _ValueButton extends StatelessWidget {
-  const _ValueButton({required this.label, required this.onPressed});
-
-  final String label;
-  final VoidCallback? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextButton(
-      style: TextButton.styleFrom(
-        backgroundColor: Colors.white.withValues(alpha: 0.08),
-        foregroundColor: Colors.white,
-        minimumSize: const Size(0, 36),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-      ),
-      onPressed: onPressed,
-      child: Text(label),
-    );
-  }
 }

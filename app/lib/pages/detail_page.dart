@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,19 +11,23 @@ import '../player/video_prefs.dart';
 import '../player/watch_history.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
+import '../widgets/desk_rows.dart';
 import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 import '../widgets/pressable.dart';
 import '../widgets/side_nav.dart' show accent;
+import '../widgets/smooth_scroll.dart';
 import '../util/app_error.dart';
 import '../util/device.dart';
 import '../util/tv.dart';
 import 'player_page.dart';
 
+part 'detail_desktop.dart';
 part 'detail_mobile.dart';
 
-/// Página do título: fundo em tela cheia, logo, informações e botões à
-/// esquerda; à direita, um painel com episódios (séries) ou streams.
+/// Página do título. Na TV e no celular deitado: fundo em tela cheia, logo,
+/// informações e botões à esquerda; à direita, um painel com episódios
+/// (séries) ou fontes. O celular em pé e o computador têm layouts próprios.
 class DetailPage extends StatefulWidget {
   const DetailPage({
     super.key,
@@ -31,7 +37,7 @@ class DetailPage extends StatefulWidget {
     this.poster,
     this.preview,
     this.heroTag,
-    this.initialVideoId,
+    this.behindPlayer = false,
   });
 
   final String kind;
@@ -49,8 +55,9 @@ class DetailPage extends StatefulWidget {
   /// logo no lugar da capa, então não há animação de capa.
   final String? heroTag;
 
-  /// Episódio para abrir direto no painel (vindo do "Continuar assistindo").
-  final String? initialVideoId;
+  /// Aberta junto com um vídeo que fica por cima (vindo do "Continuar
+  /// assistindo"): é para cá que o Voltar do player leva.
+  final bool behindPlayer;
 
   @override
   State<DetailPage> createState() => _DetailPageState();
@@ -143,7 +150,7 @@ class _DetailPageState extends State<DetailPage> {
       : Focus(focusNode: node, canRequestFocus: false, skipTraversal: true, onKeyEvent: onKey, child: child);
 
   void _settleFocus() {
-    if (!Device.isTv) return;
+    if (!Device.isTv || _covered) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // Sem pai = o item não está na tela agora.
@@ -203,7 +210,36 @@ class _DetailPageState extends State<DetailPage> {
     super.initState();
     _loadMeta();
     // Filme com id do IMDb: os streams não dependem da página completa.
-    if (widget.kind == 'movie' && widget.id.startsWith('tt')) _loadStreams(widget.id);
+    if (!widget.behindPlayer && widget.kind == 'movie' && widget.id.startsWith('tt')) {
+      _loadStreams(widget.id);
+    }
+  }
+
+  // Com um vídeo por cima, a página espera: não disputa a internet com ele nem
+  // puxa o foco do controle.
+  late bool _covered = widget.behindPlayer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (!current || !_covered) return;
+    _covered = false;
+    _loadMovieStreams();
+    if (_meta != null) _settleFocus();
+  }
+
+  void _loadMovieStreams() {
+    final meta = _meta;
+    if (!_covered && meta != null && meta.videos.isEmpty && _streamsFor != meta.id) _loadStreams(meta.id);
+  }
+
+  WatchEntry? get _started {
+    final id = _meta?.id ?? widget.id;
+    for (final e in WatchHistory.instance.entries) {
+      if (e.target.metaId == id) return e;
+    }
+    return null;
   }
 
   bool get _isSeries => (_meta?.videos.isNotEmpty ?? false);
@@ -215,17 +251,17 @@ class _DetailPageState extends State<DetailPage> {
       setState(() {
         _meta = meta;
         if (meta.videos.isNotEmpty) {
-          // Começa na primeira temporada "normal" (a 0 costuma ser especiais).
+          // Começa na temporada que a pessoa está vendo, ou na primeira "normal"
+          // (a 0 costuma ser especiais).
           final seasons = _seasonsOf(meta);
-          _season = seasons.firstWhere((s) => s > 0, orElse: () => seasons.first);
+          final t = _started?.target;
+          _lastEpisode = t?.videoId;
+          _season = seasons.contains(t?.season)
+              ? t!.season
+              : seasons.firstWhere((s) => s > 0, orElse: () => seasons.first);
         }
       });
-      final start = meta.videos.where((v) => v.id == widget.initialVideoId).toList();
-      if (start.isNotEmpty) {
-        setState(() => _season = start.first.season ?? 0);
-        _openEpisode(start.first);
-      }
-      if (meta.videos.isEmpty && _streamsFor != meta.id) _loadStreams(meta.id);
+      _loadMovieStreams();
       if (_episode == null) _settleFocus();
     } catch (e) {
       if (mounted) setState(() => _metaError = e.toString());
@@ -343,6 +379,20 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   void _selectSeason(int season) => setState(() => _season = season);
+
+  // Computador: o painel das fontes. Em séries, ele abre com o episódio.
+  bool _drawer = false;
+
+  void _openDrawer() => setState(() => _drawer = true);
+
+  void _closeDrawer() {
+    if (_episode != null) _closeEpisode();
+    if (_drawer) setState(() => _drawer = false);
+  }
+
+  void _setEpisodeQuery(String v) => setState(() => _episodeQuery = v);
+  void _setAddonFilter(String? id) => setState(() => _addonFilter = id);
+  void _toggleSort() => setState(() => _sortBest = !_sortBest);
 
   /// Celular em pé: as fontes sobem num painel, com a melhor a um toque.
   Future<void> _openSourcesSheet() async {
@@ -493,8 +543,11 @@ class _DetailPageState extends State<DetailPage> {
   @override
   Widget build(BuildContext context) {
     if (isCompact(context)) return _MobileDetail(this);
+    if (!Device.isAndroid) return _DesktopDetail(this);
     final meta = _meta;
     final background = meta?.background ?? widget.preview?.background;
+    // Com um episódio aberto, o botão é das fontes dele.
+    final started = _episode == null ? _started : null;
     return PopScope(
       // TV: com um episódio aberto, Voltar leva à lista de episódios.
       canPop: !Device.isTv || _episode == null,
@@ -515,9 +568,17 @@ class _DetailPageState extends State<DetailPage> {
               meta: meta,
               error: _metaError,
               primaryNode: _primaryNode,
-              primaryLabel: _primaryLabel,
-              onPrimary: meta == null && !_loadingStreams ? null : _primaryAction,
-              primaryBusy: !_isSeries && _loadingStreams,
+              primaryLabel: started == null
+                  ? _primaryLabel
+                  : started.target.season != null
+                  ? 'Continuar T${started.target.season}E${started.target.episode ?? 0}'
+                  : 'Continuar',
+              onPrimary: started != null
+                  ? () => _resume(started)
+                  : meta == null && !_loadingStreams
+                  ? null
+                  : _primaryAction,
+              primaryBusy: started == null && !_isSeries && _loadingStreams,
               onTrailer: meta?.trailerYtId == null ? null : () => _openTrailer(meta!.trailerYtId!),
               episode: _episode,
             );

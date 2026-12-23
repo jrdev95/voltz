@@ -24,6 +24,9 @@ part 'player_touch.dart';
 /// Estado que a página do player compartilha com os controles. Os controles
 /// também aparecem na tela cheia (outra rota), então leem daqui em vez de
 /// depender de rebuild da página.
+/// Mouse e teclado: botões simples numa linha só e menus pequenos.
+final bool _desktop = !Device.isAndroid;
+
 class PlayerHud extends ChangeNotifier {
   PlayerHud(this._prefs);
 
@@ -321,14 +324,18 @@ class _PlayerControlsState extends State<PlayerControls> {
   }
 
   void _openPanel(_Panel panel) {
-    if (_panel == panel) return _closePanel();
+    // Na aparência da legenda, o botão Legendas também fecha.
+    if (_panel == panel || _desktop && _panel == _Panel.style && panel == _Panel.subtitles) {
+      return _closePanel();
+    }
     final viaKeys = !_focus.hasPrimaryFocus;
     setState(() => _panel = panel);
     _wake();
     // Aberto pelo teclado/controle: o foco entra no painel.
     if (viaKeys) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _panel != null) _tabNodes[_panel]!.requestFocus();
+        if (!mounted || _panel == null) return;
+        _desktop ? _panelFocus.nextFocus() : _tabNodes[_panel]!.requestFocus();
       });
     }
   }
@@ -517,6 +524,27 @@ class _PlayerControlsState extends State<PlayerControls> {
 
   // ---------- Layout ----------
 
+  double? _subtitleBottom;
+
+  /// Com os botões na tela, a legenda sobe para cima da barra de tempo; quando
+  /// eles somem, volta para o lugar.
+  void _placeSubtitle(bool controls, double safeBottom) {
+    final rest = widget.hud.prefs.subtitles.padding;
+    final bottom = !controls
+        ? rest.bottom
+        : Device.isPhone
+        ? 96 + safeBottom
+        : _desktop
+        ? 112.0
+        : 126.0;
+    if (bottom == _subtitleBottom) return;
+    _subtitleBottom = bottom;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.videoState.setSubtitleViewPadding(rest.copyWith(bottom: bottom), duration: Motion.medium);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final hud = widget.hud;
@@ -528,6 +556,7 @@ class _PlayerControlsState extends State<PlayerControls> {
         : _visible || !_playing || _panel != null;
     final remaining = _duration > _position ? _duration - _position : Duration.zero;
     final safe = MediaQuery.paddingOf(context);
+    _placeSubtitle(show, safe.bottom);
     return PopScope(
       canPop:
           !Device.isAndroid ||
@@ -621,99 +650,80 @@ class _PlayerControlsState extends State<PlayerControls> {
                           stops: [0, 0.55, 1],
                         ),
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              _TimeText(formatClock(_position)),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: _SeekBar(
-                                  position: _position,
-                                  duration: _duration,
-                                  buffer: _buffer,
-                                  selected: Device.isTv && _focus.hasPrimaryFocus,
-                                  onSeek: (d) {
-                                    widget.hud.metrics?.onSeekRequested(d);
-                                    _p.seek(d);
-                                    _wake();
-                                  },
+                      child: _desktop
+                          ? _desktopBar(context)
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    _TimeText(formatClock(_position)),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: _SeekBar(
+                                        position: _position,
+                                        duration: _duration,
+                                        buffer: _buffer,
+                                        selected: Device.isTv && _focus.hasPrimaryFocus,
+                                        onSeek: _seekTo,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    _TimeText('-${formatClock(remaining)}'),
+                                  ],
                                 ),
-                              ),
-                              const SizedBox(width: 14),
-                              _TimeText('-${formatClock(remaining)}'),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              _RoundButton(
-                                icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                tooltip: _playing ? 'Pausar (espaço)' : 'Tocar (espaço)',
-                                onPressed: _togglePlay,
-                                focusNode: _playFocus,
-                                size: 52,
-                                filled: true,
-                              ),
-                              const SizedBox(width: 6),
-                              _RoundButton(
-                                icon: Icons.replay_10_rounded,
-                                tooltip: 'Voltar 10 s (←)',
-                                onPressed: () => _seekBy(-10),
-                              ),
-                              _RoundButton(
-                                icon: Icons.forward_10_rounded,
-                                tooltip: 'Avançar 10 s (→)',
-                                onPressed: () => _seekBy(10),
-                              ),
-                              if (hud.next != null)
-                                _RoundButton(
-                                  icon: Icons.skip_next_rounded,
-                                  tooltip: 'Próximo episódio: ${hud.next!.code} (N)',
-                                  onPressed: _playNext,
-                                  busy: hud.nextLoading,
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    _RoundButton(
+                                      icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                      tooltip: _playing ? 'Pausar (espaço)' : 'Tocar (espaço)',
+                                      onPressed: _togglePlay,
+                                      focusNode: _playFocus,
+                                      size: 52,
+                                      filled: true,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _RoundButton(
+                                      icon: Icons.replay_10_rounded,
+                                      tooltip: 'Voltar 10 s (←)',
+                                      onPressed: () => _seekBy(-10),
+                                    ),
+                                    _RoundButton(
+                                      icon: Icons.forward_10_rounded,
+                                      tooltip: 'Avançar 10 s (→)',
+                                      onPressed: () => _seekBy(10),
+                                    ),
+                                    if (hud.next != null)
+                                      _RoundButton(
+                                        icon: Icons.skip_next_rounded,
+                                        tooltip: 'Próximo episódio: ${hud.next!.code} (N)',
+                                        onPressed: _playNext,
+                                        busy: hud.nextLoading,
+                                      ),
+                                    const Spacer(),
+                                    _RoundButton(
+                                      icon: Icons.graphic_eq_rounded,
+                                      tooltip: 'Áudio',
+                                      onPressed: () => _openPanel(_Panel.audio),
+                                      active: _panel == _Panel.audio,
+                                    ),
+                                    _RoundButton(
+                                      icon: Icons.subtitles_rounded,
+                                      tooltip: 'Legendas',
+                                      onPressed: () => _openPanel(_Panel.subtitles),
+                                      active: _panel == _Panel.subtitles || _panel == _Panel.style,
+                                    ),
+                                    _RoundButton(
+                                      icon: Icons.aspect_ratio_rounded,
+                                      tooltip: 'Aspecto da tela',
+                                      onPressed: () => _openPanel(_Panel.screen),
+                                      active: _panel == _Panel.screen,
+                                    ),
+                                  ],
                                 ),
-                              // No Android, o volume é o do aparelho e o vídeo já
-                              // ocupa a tela toda.
-                              if (!Device.isAndroid) const SizedBox(width: 4),
-                              if (!Device.isAndroid)
-                                _VolumeControl(
-                                  volume: _volume,
-                                  onChanged: _setVolume,
-                                  onToggleMute: _toggleMute,
-                                ),
-                              const Spacer(),
-                              _RoundButton(
-                                icon: Icons.graphic_eq_rounded,
-                                tooltip: 'Áudio',
-                                onPressed: () => _openPanel(_Panel.audio),
-                                active: _panel == _Panel.audio,
-                              ),
-                              _RoundButton(
-                                icon: Icons.subtitles_rounded,
-                                tooltip: 'Legendas',
-                                onPressed: () => _openPanel(_Panel.subtitles),
-                                active: _panel == _Panel.subtitles || _panel == _Panel.style,
-                              ),
-                              _RoundButton(
-                                icon: Icons.aspect_ratio_rounded,
-                                tooltip: 'Aspecto da tela',
-                                onPressed: () => _openPanel(_Panel.screen),
-                                active: _panel == _Panel.screen,
-                              ),
-                              if (!Device.isAndroid)
-                                _RoundButton(
-                                  icon: widget.videoState.isFullscreen()
-                                      ? Icons.fullscreen_exit_rounded
-                                      : Icons.fullscreen_rounded,
-                                  tooltip: 'Tela cheia (F)',
-                                  onPressed: _toggleFullscreen,
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
+                              ],
+                            ),
                     ),
                   ),
                 ),
@@ -731,7 +741,11 @@ class _PlayerControlsState extends State<PlayerControls> {
               // Painel lateral.
               Positioned(
                 top: phone ? 12 : null,
-                bottom: phone ? 12 + safe.bottom : 118, // acima da barra de tempo e dos botões
+                bottom: phone
+                    ? 12 + safe.bottom
+                    : _desktop
+                    ? 104
+                    : 118, // acima da barra de tempo e dos botões
                 right: phone
                     ? 12 + safe.right
                     : Device.isTv
@@ -812,6 +826,86 @@ class _PlayerControlsState extends State<PlayerControls> {
           ),
         ),
       ),
+    );
+  }
+
+  /// Computador: a barra de tempo na largura toda e, embaixo, tudo numa linha.
+  Widget _desktopBar(BuildContext context) {
+    final hud = widget.hud;
+    final compact = isCompact(context);
+    Widget menu(_Panel panel, IconData icon, String label) {
+      final on = _panel == panel || panel == _Panel.subtitles && _panel == _Panel.style;
+      if (compact) {
+        return _RoundButton(icon: icon, tooltip: label, onPressed: () => _openPanel(panel), active: on);
+      }
+      return FocusTile(
+        onTap: () => _openPanel(panel),
+        selected: on,
+        radius: 8,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        builder: (_, _) => Text(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _SeekBar(position: _position, duration: _duration, buffer: _buffer, onSeek: _seekTo),
+        const SizedBox(height: 4),
+        Row(
+          spacing: 2,
+          children: [
+            _RoundButton(
+              icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              tooltip: _playing ? 'Pausar (espaço)' : 'Tocar (espaço)',
+              onPressed: _togglePlay,
+              focusNode: _playFocus,
+              size: 46,
+              filled: true,
+            ),
+            _RoundButton(
+              icon: Icons.replay_10_rounded,
+              tooltip: 'Voltar 10 s (←)',
+              onPressed: () => _seekBy(-10),
+            ),
+            _RoundButton(
+              icon: Icons.forward_10_rounded,
+              tooltip: 'Avançar 10 s (→)',
+              onPressed: () => _seekBy(10),
+            ),
+            if (hud.next != null)
+              _RoundButton(
+                icon: Icons.skip_next_rounded,
+                tooltip: 'Próximo episódio: ${hud.next!.code} (N)',
+                onPressed: _playNext,
+                busy: hud.nextLoading,
+              ),
+            _VolumeControl(volume: _volume, onChanged: _setVolume, onToggleMute: _toggleMute),
+            const SizedBox(width: 14),
+            _TimeText(formatClock(_position)),
+            if (!compact)
+              Text(
+                ' / ${formatClock(_duration)}',
+                style: const TextStyle(
+                  color: Colors.white54,
+                  fontSize: 13.5,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            const Spacer(),
+            menu(_Panel.audio, Icons.graphic_eq_rounded, 'Áudio'),
+            menu(_Panel.subtitles, Icons.subtitles_rounded, 'Legendas'),
+            menu(_Panel.screen, Icons.aspect_ratio_rounded, 'Tela'),
+            _RoundButton(
+              icon: widget.videoState.isFullscreen()
+                  ? Icons.fullscreen_exit_rounded
+                  : Icons.fullscreen_rounded,
+              tooltip: 'Tela cheia (F)',
+              onPressed: _toggleFullscreen,
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1067,6 +1161,16 @@ class _StatsPill extends StatelessWidget {
       parts.addAll(['${s.peersLive} pares', '${s.downSpeed.toStringAsFixed(1)} MiB/s', '$percent%']);
     }
     if (metrics != null && metrics!.isNotEmpty) parts.add(metrics!);
+    if (_desktop) {
+      return Text(
+        parts.join('  ·  '),
+        style: const TextStyle(
+          color: Colors.white70,
+          fontSize: 13,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      );
+    }
     return _Glass(
       radius: 20,
       child: Padding(
@@ -1133,13 +1237,13 @@ class _RoundButtonState extends State<_RoundButton> {
     final tvFocus = Device.isTv && _hover;
     final bg = tvFocus
         ? Colors.white
-        : widget.filled
+        : widget.filled && !_desktop
         ? (Device.isTv ? Colors.white.withValues(alpha: 0.2) : Colors.white)
         : widget.active
         ? Colors.white.withValues(alpha: 0.24)
         : Colors.white.withValues(alpha: _hover ? 0.14 : 0);
     // Na TV só o botão em foco é branco.
-    final fg = tvFocus || (widget.filled && !Device.isTv) ? Colors.black : Colors.white;
+    final fg = tvFocus || (widget.filled && Device.isPhone) ? Colors.black : Colors.white;
     return Tooltip(
       message: widget.tooltip,
       waitDuration: const Duration(milliseconds: 500),
@@ -1148,13 +1252,16 @@ class _RoundButtonState extends State<_RoundButton> {
         focusNode: widget.focusNode,
         onTap: widget.busy ? null : widget.onPressed,
         child: AnimatedScale(
-          scale: _hover ? 1.08 : 1,
+          scale: _hover && !_desktop ? 1.08 : 1,
           duration: Motion.fast,
           child: AnimatedContainer(
             duration: Motion.fast,
             width: widget.size,
             height: widget.size,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: bg),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(_desktop ? 8 : widget.size / 2),
+              color: bg,
+            ),
             child: widget.busy
                 ? const Padding(
                     padding: EdgeInsets.all(12),
@@ -1201,7 +1308,7 @@ class _VolumeControlState extends State<_VolumeControl> {
           AnimatedContainer(
             duration: Motion.medium,
             curve: Motion.curve,
-            width: _open ? 120 : 0,
+            width: _open || !isCompact(context) ? 100 : 0,
             child: ClipRect(
               child: SliderTheme(
                 data: SliderTheme.of(context).copyWith(
@@ -1462,37 +1569,61 @@ class _SidePanel extends StatelessWidget {
               maxWidth: 380,
               maxHeight: MediaQuery.sizeOf(context).height - 118 - 64,
             )
-          : BoxConstraints(maxWidth: 330, minWidth: 330, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
+          : BoxConstraints(maxWidth: 320, minWidth: 320, maxHeight: MediaQuery.sizeOf(context).height * 0.6),
       child: _Glass(
-        radius: 20,
+        radius: _desktop ? 10 : 20,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 6, 6),
-              child: Row(
-                children: [
-                  for (final e in tabs.entries)
-                    Expanded(
-                      child: _Tab(
-                        label: e.value,
-                        node: tabNodes[e.key]!,
-                        selected: panel == e.key,
-                        onTap: () => onTab(e.key),
+            // Computador: cada botão abre só o seu menu. A aparência da legenda é o
+            // único que fica um nível abaixo.
+            if (_desktop) ...[
+              if (panel == _Panel.style)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                  child: FocusTile(
+                    radius: 8,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                    onTap: () => onTab(_Panel.subtitles),
+                    builder: (_, _) => const Row(
+                      spacing: 8,
+                      children: [
+                        Icon(Icons.arrow_back_rounded, size: 18),
+                        Text(
+                          'Aparência da legenda',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ] else ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 6, 6),
+                child: Row(
+                  children: [
+                    for (final e in tabs.entries)
+                      Expanded(
+                        child: _Tab(
+                          label: e.value,
+                          node: tabNodes[e.key]!,
+                          selected: panel == e.key,
+                          onTap: () => onTab(e.key),
+                        ),
                       ),
-                    ),
-                  // TV: o Voltar do controle fecha.
-                  if (!Device.isTv)
-                    IconButton(
-                      tooltip: 'Fechar (Esc)',
-                      onPressed: onClose,
-                      icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
-                    ),
-                ],
+                    // TV: o Voltar do controle fecha.
+                    if (!Device.isTv)
+                      IconButton(
+                        tooltip: 'Fechar (Esc)',
+                        onPressed: onClose,
+                        icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const Divider(height: 1, color: Colors.white12),
+              const Divider(height: 1, color: Colors.white12),
+            ],
             Flexible(
               child: AnimatedSize(
                 duration: Motion.fast,
@@ -1556,8 +1687,22 @@ class _SidePanel extends StatelessWidget {
             children: [
               if (tracks.isNotEmpty && current.id != 'no')
                 _DelayControl(ms: subDelayMs, onChanged: onSubDelay),
+              if (_desktop)
+                FocusTile(
+                  radius: 8,
+                  padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+                  onTap: () => onTab(_Panel.style),
+                  builder: (_, c) => Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Aparência', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                      ),
+                      Icon(Icons.chevron_right_rounded, size: 20, color: c.muted),
+                    ],
+                  ),
+                )
               // TV: já existe a aba Estilo.
-              if (!Device.isTv)
+              else if (!Device.isTv)
                 TextButton.icon(
                   onPressed: () => onTab(_Panel.style),
                   icon: const Icon(Icons.text_fields_rounded, size: 18),
@@ -1644,6 +1789,7 @@ class _OptionList extends StatelessWidget {
           FocusTile(
             onTap: o.onTap,
             selected: o.selected,
+            radius: _desktop ? 8 : 12,
             padding: EdgeInsets.symmetric(horizontal: 14, vertical: Device.isAndroid ? 14 : 10),
             builder: (context, c) => Row(
               children: [
@@ -1918,6 +2064,38 @@ class _DelayControl extends StatelessWidget {
             onPressed: () => onChanged(ms + delta),
             icon: Icon(icon, size: 18, color: Colors.white),
           );
+    if (_desktop) {
+      return Container(
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 4),
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: Colors.white12)),
+        ),
+        child: Row(
+          children: [
+            const Expanded(
+              child: Text('Atraso', style: TextStyle(color: Colors.white, fontSize: 14)),
+            ),
+            if (ms != 0) TextButton(onPressed: () => onChanged(0), child: const Text('Zerar')),
+            step(Icons.remove_rounded, 'Adiantar 0,1 s (Z)', -100),
+            SizedBox(
+              width: 64,
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            step(Icons.add_rounded, 'Atrasar 0,1 s (X)', 100),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 4),
       child: Column(

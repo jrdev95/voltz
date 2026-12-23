@@ -13,6 +13,7 @@ import '../util/update_schedule.dart';
 import '../widgets/app_update.dart';
 import '../widgets/common.dart';
 import '../widgets/frame_meter.dart';
+import '../widgets/desk_rows.dart';
 import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 import '../widgets/setting_rows.dart';
@@ -41,7 +42,7 @@ typedef _DataItem = ({
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.onReloadCatalogs});
 
-  /// TV: lá não há o botão de recarregar da tela inicial.
+  /// TV e computador: lá não há o botão de recarregar da tela inicial.
   final VoidCallback? onReloadCatalogs;
 
   @override
