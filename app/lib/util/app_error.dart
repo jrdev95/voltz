@@ -71,6 +71,13 @@ class AppError {
     if (has(['não oferece este recurso', 'exige o argumento'])) {
       return e(303, 'O addon não oferece este conteúdo.');
     }
+    if (has(['nenhuma fonte para'])) {
+      return e(
+        305,
+        'Nenhum addon tem uma fonte para este episódio.',
+        'Abra a página da série e tente mais tarde.',
+      );
+    }
     if (has(['não está mais instalado'])) {
       return e(304, 'Este addon não está mais instalado.');
     }
@@ -93,10 +100,10 @@ class AppError {
     if (has(['no space left', 'os error 28', 'os error 112', 'not enough space'])) {
       return e(701, 'Não há espaço livre no aparelho.', 'Libere espaço ou escolha um arquivo menor.');
     }
-    if (has(['metadados do torrent'])) {
+    if (has(['metadados do torrent', 'nenhum par respondeu'])) {
       return e(702, 'Nenhum par respondeu para este vídeo.', 'Escolha outra opção da lista, com mais seeds.');
     }
-    if (has(['sem arquivos', 'não tem vídeo'])) {
+    if (has(['sem arquivos', 'não tem vídeo', 'fileidx'])) {
       return e(703, 'Este torrent não tem um vídeo que dê para tocar.', 'Escolha outra opção da lista.');
     }
     if (has(['sessão bittorrent', 'sockets ipv6'])) {
@@ -104,6 +111,9 @@ class AppError {
     }
     if (has(['falha ao adicionar o torrent', 'torrent não foi iniciado'])) {
       return e(705, 'Não deu para abrir este torrent.', 'Escolha outra opção da lista.');
+    }
+    if (has(['reprodução encerrada'])) {
+      return e(707, 'O vídeo foi encerrado antes da hora.', 'Volte e abra de novo.');
     }
     if (has(['permission denied', 'acesso negado', 'sem permissão', 'os error 5)', 'os error 13'])) {
       return e(706, 'O app não tem permissão para gravar.');

@@ -43,6 +43,7 @@ class WatchEntry {
     required this.positionMs,
     required this.durationMs,
     required this.updatedAt,
+    this.upNext = false,
   });
 
   final WatchTarget target;
@@ -50,6 +51,17 @@ class WatchEntry {
   final int positionMs;
   final int durationMs;
   final int updatedAt; // ms desde 1970
+
+  /// O anterior terminou e este ainda não começou. [stream] é a fonte do
+  /// anterior: serve de referência para escolher a deste.
+  final bool upNext;
+
+  /// "Continuar T1E3", "Assistir T1E4" (o próximo) ou "Continuar" (filme).
+  String get resumeLabel {
+    final t = target;
+    final verb = upNext ? 'Assistir' : 'Continuar';
+    return t.season == null ? verb : '$verb T${t.season}E${t.episode ?? 0}';
+  }
 
   double get progress => durationMs <= 0 ? 0 : (positionMs / durationMs).clamp(0.0, 1.0);
 
@@ -83,6 +95,7 @@ class WatchEntry {
     'positionMs': positionMs,
     'durationMs': durationMs,
     'updatedAt': updatedAt,
+    if (upNext) 'upNext': true,
   };
 
   static WatchEntry? fromJson(Object? raw) {
@@ -124,18 +137,19 @@ class WatchEntry {
       positionMs: integer(raw['positionMs']) ?? 0,
       durationMs: integer(raw['durationMs']) ?? 0,
       updatedAt: integer(raw['updatedAt']) ?? 0,
+      upNext: raw['upNext'] == true,
     );
   }
 }
 
-/// Histórico local do "Continuar assistindo", em `history.json` na pasta de
-/// dados do app. Nada sai do computador.
+/// Histórico local do "Continuar assistindo", em `history.json`, e do que já foi
+/// visto até o fim, em `vistos.json`, na pasta de dados do app. Nada sai do computador.
 class WatchHistory extends ChangeNotifier {
   WatchHistory._();
 
   static final instance = WatchHistory._();
 
-  /// Acima disso o vídeo conta como visto e sai da lista.
+  /// Acima disso o vídeo conta como visto.
   static const finishedAt = 0.92;
 
   /// Abaixo disso (no começo do vídeo) não vale guardar.
@@ -179,7 +193,9 @@ class WatchHistory extends ChangeNotifier {
   static const minWatched = Duration(seconds: 5);
 
   /// Guarda o progresso.
-  /// - Quase no fim (92%): conta como visto e sai da lista.
+  /// - Quase no fim (92%): conta como visto. Em séries, o lugar passa para o
+  ///   episódio seguinte ([next]); sem seguinte, e em filmes, sai da lista.
+  ///   [nextUnknown]: ainda não se sabe se há seguinte, então a série fica.
   /// - Entra se passou de 30 s do vídeo **ou** se assistiu pelo menos 5 s
   ///   (quem volta ao começo de propósito também fica na lista).
   /// - Antes disso não mexe em nada: em especial, não apaga a entrada que já
@@ -191,12 +207,34 @@ class WatchHistory extends ChangeNotifier {
     Duration position,
     Duration duration, {
     Duration watched = Duration.zero,
+    WatchTarget? next,
+    bool nextUnknown = false,
   }) {
     final list = _entries ??= _load();
     final known = duration > Duration.zero;
     final finished = known && position.inMilliseconds / duration.inMilliseconds >= finishedAt;
-    if (finished) {
+    var changed = true;
+    if (finished) changed = _markWatched(target.videoId);
+    if (finished && next != null) {
+      // Repete a cada 5 s até o fim dos créditos: só a primeira vez conta.
+      final first = list.firstOrNull;
+      if (!changed && first != null && first.upNext && first.target.videoId == next.videoId) return;
       list.removeWhere((e) => e.target.metaId == target.metaId);
+      list.insert(
+        0,
+        WatchEntry(
+          target: next,
+          stream: stream,
+          positionMs: 0,
+          durationMs: 0,
+          updatedAt: DateTime.now().millisecondsSinceEpoch,
+          upNext: true,
+        ),
+      );
+    } else if (finished && !nextUnknown) {
+      final before = list.length;
+      list.removeWhere((e) => e.target.metaId == target.metaId);
+      if (!changed && list.length == before) return;
     } else if (position >= minPosition || watched >= minWatched) {
       list.removeWhere((e) => e.target.metaId == target.metaId);
       list.insert(
@@ -217,9 +255,74 @@ class WatchHistory extends ChangeNotifier {
     _save();
   }
 
-  /// Apaga a lista toda.
+  Map<String, int>? _watched; // vídeo → quando terminou (ms desde 1970)
+
+  File get _watchedFile => File('${app.dataDir()}${Platform.pathSeparator}vistos.json');
+
+  Map<String, int> _loadWatched() {
+    try {
+      final f = _watchedFile;
+      if (!f.existsSync()) return {};
+      final json = jsonDecode(f.readAsStringSync());
+      if (json is! Map) return {};
+      return {
+        for (final e in json.entries)
+          if (e.key is String && e.value is num) e.key as String: (e.value as num).toInt(),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Este episódio (ou filme) já foi visto até o fim?
+  bool isWatched(String videoId) => (_watched ??= _loadWatched()).containsKey(videoId);
+
+  int get watchedCount => (_watched ??= _loadWatched()).length;
+
+  /// `true` se ainda não estava marcado.
+  bool _markWatched(String videoId) {
+    final all = _watched ??= _loadWatched();
+    if (all.containsKey(videoId)) return false;
+    all[videoId] = DateTime.now().millisecondsSinceEpoch;
+    return true;
+  }
+
+  /// Marca ou desmarca na mão.
+  void setWatched(Iterable<String> videoIds, bool watched) {
+    final all = _watched ??= _loadWatched();
+    for (final id in videoIds) {
+      watched ? _markWatched(id) : all.remove(id);
+    }
+    notifyListeners();
+    _save();
+  }
+
+  /// O episódio de [entry] foi marcado como visto: o lugar passa para [next], ou
+  /// a série sai da lista se não há mais nenhum.
+  void advance(WatchEntry entry, WatchTarget? next) {
+    final list = _entries ??= _load();
+    final i = list.indexWhere((e) => e.target.metaId == entry.target.metaId);
+    if (i < 0) return;
+    if (next == null) {
+      list.removeAt(i);
+    } else {
+      list[i] = WatchEntry(
+        target: next,
+        stream: entry.stream,
+        positionMs: 0,
+        durationMs: 0,
+        updatedAt: entry.updatedAt,
+        upNext: true,
+      );
+    }
+    notifyListeners();
+    _save();
+  }
+
+  /// Apaga a lista toda e as marcas de visto.
   void clear() {
     (_entries ??= _load()).clear();
+    _watched = {};
     notifyListeners();
     _save();
   }
@@ -242,12 +345,16 @@ class WatchHistory extends ChangeNotifier {
 
   Future<void> _write() async {
     final list = _entries;
-    if (list == null) return;
+    if (list != null) await _put(_file, [for (final e in list) e.toJson()]);
+    final watched = _watched;
+    if (watched != null) await _put(_watchedFile, watched);
+  }
+
+  static Future<void> _put(File f, Object json) async {
     try {
-      final f = _file;
       await f.parent.create(recursive: true);
       final tmp = File('${f.path}.tmp');
-      await tmp.writeAsString(jsonEncode([for (final e in list) e.toJson()]));
+      await tmp.writeAsString(jsonEncode(json));
       await tmp.rename(f.path);
     } catch (_) {
       // Sem gravar, o histórico vale só até fechar o app.

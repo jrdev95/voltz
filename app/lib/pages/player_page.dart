@@ -5,10 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart' show Media, NativePlayer, Player;
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../player/frame_preview.dart';
 import '../player/language_pref.dart';
 import '../player/tv_video.dart';
 import '../player/next_episode.dart';
 import '../player/playback_metrics.dart';
+import '../player/skip_times.dart';
 import '../player/video_prefs.dart';
 import '../player/watch_history.dart';
 import '../src/rust/api/catalog.dart' as catalog;
@@ -30,10 +32,15 @@ class PlayerPage extends StatefulWidget {
     this.backdrop,
     this.logo,
     this.target,
+    this.upNext = false,
   });
 
   final String title;
   final catalog.StreamItem stream;
+
+  /// Episódio seguinte ao que terminou: [stream] é a fonte do anterior, e a
+  /// deste é escolhida ao abrir.
+  final bool upNext;
 
   /// Imagem de fundo e logo do título, para a tela de carregamento.
   final String? backdrop;
@@ -48,6 +55,22 @@ class PlayerPage extends StatefulWidget {
 }
 
 class _PlayerPageState extends State<PlayerPage> {
+  /// Abrir e fechar no motor, um de cada vez entre todas as telas: os episódios
+  /// de uma temporada costumam vir do mesmo torrent, e o fim de um derrubaria o
+  /// começo do outro.
+  static Future<void> _queue = Future.value();
+
+  static Future<void> _inOrder(Future<void> Function() action) {
+    final done = _queue.then((_) => action());
+    _queue = done.then((_) {}, onError: (_) {});
+    return done;
+  }
+
+  static Future<void> _stop(String hash) => _inOrder(
+    // Um fechamento preso não pode impedir o próximo vídeo.
+    () => engine.stopStream(hash: hash).timeout(const Duration(seconds: 10)),
+  );
+
   late final Player _player = Player();
   late final VideoController _video = VideoController(_player, configuration: videoOutput());
   final _videoKey = GlobalKey<VideoState>();
@@ -57,6 +80,9 @@ class _PlayerPageState extends State<PlayerPage> {
   final _sinceOpen = Stopwatch()..start();
   Timer? _nextErrorTimer;
 
+  late catalog.StreamItem _stream = widget.stream;
+  late bool _picking = widget.upNext; // escolhendo a fonte
+  bool _nextChecked = false; // já se sabe se há episódio seguinte
   String? _hash; // reprodução no motor (só torrents)
   engine.StreamStatus? _status;
   String? _error;
@@ -76,6 +102,7 @@ class _PlayerPageState extends State<PlayerPage> {
   Timer? _saveTimer;
   Timer? _decoderTimer;
   bool _slowFormatWarned = false;
+  bool _reported = false;
 
   // Botão Home, TV desligada, app fechado pelo sistema: aqui a tela não chega a
   // fechar, então o ponto é guardado ao sair da frente.
@@ -96,7 +123,9 @@ class _PlayerPageState extends State<PlayerPage> {
     if (target == null || target.season == null) return;
     try {
       final next = await findNextEpisode(target);
-      if (mounted) _hud.next = next;
+      if (!mounted) return;
+      _nextChecked = true;
+      _hud.next = next;
     } catch (_) {
       // Sem lista de episódios: só não aparece o botão.
     }
@@ -108,13 +137,14 @@ class _PlayerPageState extends State<PlayerPage> {
     if (next == null || _hud.nextLoading) return;
     _hud.setNextLoading(true);
     try {
-      final stream = await pickStreamFor(next, widget.stream, preferPt: _prefs.preferPtAudio);
+      final stream = await pickStreamFor(next.target, _stream, preferPt: _prefs.preferPtAudio);
       if (!mounted) return;
       if (stream == null) {
         _showNextError('Nenhuma fonte encontrada para ${next.code}.');
         return;
       }
-      _saveProgress();
+      await _release();
+      if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
           builder: (_) => PlayerPage(
@@ -128,6 +158,29 @@ class _PlayerPageState extends State<PlayerPage> {
       );
     } catch (_) {
       if (mounted) _showNextError('Não foi possível abrir ${next.code}.');
+    }
+  }
+
+  /// Encerra este vídeo antes de abrir o próximo: guarda o ponto e as medidas,
+  /// solta o arquivo e fecha o torrent.
+  Future<void> _release() async {
+    _saveProgress();
+    _closing = true;
+    _hud.preview?.close();
+    _poll?.cancel();
+    _saveTimer?.cancel();
+    _decoderTimer?.cancel();
+    for (final sub in _subs) {
+      sub.cancel();
+    }
+    _reportMetrics();
+    try {
+      await _player.stop();
+      final hash = _hash;
+      _hash = null;
+      if (hash != null) await _stop(hash);
+    } catch (_) {
+      // Já estava fechado: o próximo abre do mesmo jeito.
     }
   }
 
@@ -151,21 +204,34 @@ class _PlayerPageState extends State<PlayerPage> {
   }
 
   Future<void> _start() async {
-    final s = widget.stream;
     try {
       await _configurePlayer();
-      if (s.isTorrent && s.infoHash != null) {
-        final hash = await engine.startStream(
-          infoHash: s.infoHash!,
-          fileIdx: s.fileIdx,
-          sources: s.sources,
-          name: widget.title,
-        );
-        if (!mounted) {
-          await engine.stopStream(hash: hash);
+      if (_picking) {
+        final target = widget.target!;
+        final picked = await pickStreamFor(target, _stream, preferPt: _prefs.preferPtAudio);
+        if (!mounted) return;
+        if (picked == null) {
+          setState(() => _error = 'nenhuma fonte para este episódio');
           return;
         }
-        _hash = hash;
+        setState(() {
+          _stream = picked;
+          _picking = false;
+        });
+      }
+      final s = _stream;
+      if (s.isTorrent && s.infoHash != null) {
+        await _inOrder(() async {
+          if (!mounted) return;
+          final hash = await engine.startStream(
+            infoHash: s.infoHash!,
+            fileIdx: s.fileIdx,
+            sources: s.sources,
+            name: widget.title,
+          );
+          mounted ? _hash = hash : await engine.stopStream(hash: hash);
+        });
+        if (!mounted) return;
         _poll = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
         _refresh();
       } else if (s.url != null) {
@@ -184,7 +250,7 @@ class _PlayerPageState extends State<PlayerPage> {
     if (hash == null || _closing) return;
     try {
       final status = await engine.streamStatus(hash: hash);
-      if (!mounted) return;
+      if (!mounted || _closing) return;
       // Com o vídeo na tela, só os controles usam estes números.
       _videoShown ? _status = status : setState(() => _status = status);
       _hud.status = status;
@@ -200,7 +266,7 @@ class _PlayerPageState extends State<PlayerPage> {
         await _openMedia(status.url!);
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && !_closing) setState(() => _error = e.toString());
     }
   }
 
@@ -236,6 +302,7 @@ class _PlayerPageState extends State<PlayerPage> {
             _progress = 1;
             _videoShown = true;
           });
+          _findSkips();
           _watchDecoder();
         }
         if (_videoShown) _lastPosition = pos;
@@ -246,12 +313,57 @@ class _PlayerPageState extends State<PlayerPage> {
         }
       }),
     );
+    _hud.preview = FramePreview(url: url, torrent: _hash, canFetch: _hasSlack);
     _metrics = PlaybackMetrics(_player, _sinceOpen)..attach();
     _hud.metrics = _metrics;
     _resumeAt = _savedPosition();
     // O arquivo já abre no ponto certo: nada do começo é baixado à toa.
     await _player.open(Media(url, start: _resumeAt));
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _saveProgress());
+  }
+
+  /// Com alguns segundos já no player, uma prévia não faz o vídeo parar.
+  bool _hasSlack() {
+    final s = _player.state;
+    return !s.buffering &&
+        (s.buffer - s.position >= const Duration(seconds: 3) ||
+            s.duration - s.buffer < const Duration(seconds: 3));
+  }
+
+  /// Abertura e resumo: os capítulos do arquivo valem mais que as bases, que
+  /// podem ter sido marcadas em outra versão do episódio.
+  Future<void> _findSkips() async {
+    final target = widget.target;
+    if (!_prefs.skipIntros || target?.season == null) return;
+    final video = _player.state.duration;
+    final chapters = skipsFromChapters(await _chapters(), video);
+    if (!mounted || _closing) return;
+    _hud.skips = chapters;
+    if (chapters.length == SkipKind.values.length) return;
+    // "tt0903747", ou o começo de "tt0903747:1:1" em catálogos com código próprio.
+    final imdb = [
+      target!.metaId,
+      target.videoId.split(':').first,
+    ].firstWhere((id) => id.startsWith('tt'), orElse: () => '');
+    final online = await fetchSkips(imdb, target.season ?? 0, target.episode ?? 0, video);
+    if (mounted && !_closing) _hud.skips = mergeSkips([chapters, online]);
+  }
+
+  Future<List<({String title, double seconds})>> _chapters() async {
+    final mpv = _player.platform;
+    if (mpv is! NativePlayer) return const [];
+    try {
+      final count = int.tryParse(await mpv.getProperty('chapter-list/count')) ?? 0;
+      return [
+        for (var i = 0; i < count && i < 100; i++)
+          (
+            title: await mpv.getProperty('chapter-list/$i/title'),
+            seconds: double.tryParse(await mpv.getProperty('chapter-list/$i/time')) ?? 0,
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   /// TV: logo que o vídeo começa, e depois de vez em quando (ao voltar de outro
@@ -325,11 +437,24 @@ class _PlayerPageState extends State<PlayerPage> {
   void _saveProgress() {
     final target = widget.target;
     if (target == null || !_videoShown || _lastPosition <= Duration.zero) return;
-    final stream = widget.stream;
+    final stream = _stream;
     final position = _lastPosition;
     final duration = _player.state.duration;
     final watched = _metrics?.watched ?? Duration.zero;
-    void save() => WatchHistory.instance.record(target, stream, position, duration, watched: watched);
+    final next = _hud.next?.target;
+    final unknown = target.season != null && !_nextChecked;
+    if (unknown && duration > Duration.zero && position >= duration * WatchHistory.finishedAt) {
+      _findNext(); // falhou no começo (sem internet?): tenta de novo
+    }
+    void save() => WatchHistory.instance.record(
+      target,
+      stream,
+      position,
+      duration,
+      watched: watched,
+      next: next,
+      nextUnknown: unknown,
+    );
     // Fechando a tela, espera ela sair: o Início não pode se redesenhar no meio.
     _closing ? scheduleMicrotask(save) : save();
   }
@@ -337,8 +462,10 @@ class _PlayerPageState extends State<PlayerPage> {
   /// Manda as métricas para o histórico da fonte (só torrents que tocaram).
   void _reportMetrics() {
     final m = _metrics;
-    final infoHash = widget.stream.infoHash;
-    if (m == null || m.ttff == null || !widget.stream.isTorrent || infoHash == null) return;
+    if (_reported) return;
+    _reported = true;
+    final infoHash = _stream.infoHash;
+    if (m == null || m.ttff == null || !_stream.isTorrent || infoHash == null) return;
     engine.reportPlayback(
       infoHash: infoHash,
       ttffMs: m.ttff!.inMilliseconds,
@@ -353,8 +480,11 @@ class _PlayerPageState extends State<PlayerPage> {
   void dispose() {
     _lifecycle.dispose();
     _MobileScreen.leave();
-    _closing = true;
-    _saveProgress();
+    // Trocando de episódio, `_release` já guardou.
+    if (!_closing) {
+      _closing = true;
+      _saveProgress();
+    }
     _reportMetrics();
     _metrics?.dispose();
     _saveTimer?.cancel();
@@ -364,11 +494,12 @@ class _PlayerPageState extends State<PlayerPage> {
     }
     _poll?.cancel();
     _nextErrorTimer?.cancel();
+    _hud.preview?.close();
     _hud.dispose();
     _player.dispose();
     final hash = _hash;
     // Para o torrent e apaga o que foi baixado (sem esperar a tela fechar).
-    if (hash != null) engine.stopStream(hash: hash);
+    if (hash != null) _stop(hash).ignore();
     super.dispose();
   }
 
@@ -422,6 +553,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 logo: widget.logo,
                 backdrop: widget.backdrop,
                 status: _status,
+                picking: _picking,
                 opened: _opened,
                 progress: _progress,
                 onBack: _back,
@@ -466,6 +598,7 @@ class _LoadingView extends StatelessWidget {
     required this.logo,
     required this.backdrop,
     required this.status,
+    required this.picking,
     required this.opened,
     required this.progress,
     required this.onBack,
@@ -476,6 +609,7 @@ class _LoadingView extends StatelessWidget {
   final String? logo;
   final String? backdrop;
   final engine.StreamStatus? status;
+  final bool picking;
   final bool opened;
   final double progress;
   final VoidCallback onBack;
@@ -484,7 +618,9 @@ class _LoadingView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final s = status;
-    final message = opened
+    final message = picking
+        ? 'Escolhendo a fonte…'
+        : opened
         ? 'Carregando o vídeo…'
         : s == null
         ? 'Iniciando o motor…'

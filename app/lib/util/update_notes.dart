@@ -10,6 +10,9 @@ List<(String, List<String>)> groupNotes(String notes) {
     'linux': 'Linux',
     'celular': 'Celular',
     'android': 'Android',
+    'tablets e emuladores': 'Tablets e emuladores',
+    'tablets': 'Tablets',
+    'emuladores': 'Emuladores',
   };
   final groups = <String, List<String>>{'': []};
   for (final raw in notes.split('\n')) {

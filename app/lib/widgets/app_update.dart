@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -183,7 +183,7 @@ Future<void> _showAppUpdate(BuildContext context, api.AppUpdate update) async {
 
 /// A janela da atualização: uma faixa com a marca em cima, o conteúdo, e os
 /// botões numa linha própria. No celular em pé, um painel que sobe de baixo.
-class _UpdatePanel extends StatelessWidget {
+class _UpdatePanel extends StatefulWidget {
   const _UpdatePanel({
     required this.title,
     required this.subtitle,
@@ -199,7 +199,36 @@ class _UpdatePanel extends StatelessWidget {
   final List<Widget> actions;
 
   @override
+  State<_UpdatePanel> createState() => _UpdatePanelState();
+}
+
+class _UpdatePanelState extends State<_UpdatePanel> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Controle e teclado: o foco fica nos botões, e as setas rolam as novidades.
+  KeyEventResult _onKey(FocusNode _, KeyEvent event) {
+    final step = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowDown => 120.0,
+      LogicalKeyboardKey.arrowUp => -120.0,
+      _ => 0.0,
+    };
+    if (step == 0 || event is KeyUpEvent || !_scroll.hasClients) return KeyEventResult.ignored;
+    final position = _scroll.position;
+    if (position.maxScrollExtent <= 0) return KeyEventResult.ignored;
+    final target = (position.pixels + step).clamp(0.0, position.maxScrollExtent);
+    _scroll.animateTo(target, duration: Motion.fast, curve: Motion.curve);
+    return KeyEventResult.handled;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final _UpdatePanel(:title, :subtitle, :body, :footnote, :actions) = widget;
     const muted = TextStyle(fontSize: 13, height: 1.4, color: Colors.white60);
     final header = Row(
       children: [
@@ -247,38 +276,49 @@ class _UpdatePanel extends StatelessWidget {
     const side = 28.0;
     return Dialog(
       clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: 540,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              color: Colors.white.withValues(alpha: 0.04),
-              padding: const EdgeInsets.fromLTRB(side, 24, side, 22),
-              child: header,
-            ),
-            const Divider(height: 1, color: Colors.white10),
-            // Muitas novidades: só elas rolam, os botões ficam à vista.
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(side, 24, side, 24),
-                child: body,
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _onKey,
+        child: SizedBox(
+          width: 540,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                color: Colors.white.withValues(alpha: 0.04),
+                padding: const EdgeInsets.fromLTRB(side, 24, side, 22),
+                child: header,
               ),
-            ),
-            const Divider(height: 1, color: Colors.white10),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(side, 18, 20, 18),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Expanded(child: Text(footnote, style: muted)),
-                  const SizedBox(width: 8),
-                  ...actions,
-                ],
+              const Divider(height: 1, color: Colors.white10),
+              // Muitas novidades: só elas rolam, os botões ficam à vista.
+              Flexible(
+                child: Scrollbar(
+                  controller: _scroll,
+                  // Na TV não há mouse nem dedo: a barra avisa que tem mais.
+                  thumbVisibility: Device.isTv,
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(side, 24, side, 24),
+                    child: body,
+                  ),
+                ),
               ),
-            ),
-          ],
+              const Divider(height: 1, color: Colors.white10),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(side, 18, 20, 18),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: Text(footnote, style: muted)),
+                    const SizedBox(width: 8),
+                    ...actions,
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

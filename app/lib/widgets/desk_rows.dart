@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../util/fonts.dart';
+
 // As linhas dos Ajustes no computador: nome e explicação à esquerda, controle à
 // direita, sempre com a mesma altura e o mesmo traço embaixo.
 
@@ -118,7 +120,7 @@ class DeskValueButton extends StatelessWidget {
         foregroundColor: Colors.white,
         minimumSize: const Size(0, 36),
         padding: const EdgeInsets.symmetric(horizontal: 14),
-        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        textStyle: appText(size: 14, weight: FontWeight.w600),
       ),
       onPressed: onPressed,
       child: Text(label),

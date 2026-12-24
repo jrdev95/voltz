@@ -33,6 +33,7 @@ class VideoPrefs {
     this.fontSize = 36,
     this.aspect = VideoAspect.original,
     this.preferPtAudio = true,
+    this.skipIntros = true,
   });
 
   final SubtitleBackground background;
@@ -44,6 +45,9 @@ class VideoPrefs {
   /// escolher a faixa de áudio em português sozinho.
   final bool preferPtAudio;
 
+  /// Botões de pular abertura e resumo (busca os tempos em bases abertas).
+  final bool skipIntros;
+
   static const fontSizes = <double>[28, 36, 44, 56];
   static const fontSizeLabels = ['Pequena', 'Média', 'Grande', 'Muito grande'];
 
@@ -53,6 +57,7 @@ class VideoPrefs {
     double? fontSize,
     VideoAspect? aspect,
     bool? preferPtAudio,
+    bool? skipIntros,
   }) {
     return VideoPrefs(
       background: background ?? this.background,
@@ -60,6 +65,7 @@ class VideoPrefs {
       fontSize: fontSize ?? this.fontSize,
       aspect: aspect ?? this.aspect,
       preferPtAudio: preferPtAudio ?? this.preferPtAudio,
+      skipIntros: skipIntros ?? this.skipIntros,
     );
   }
 
@@ -100,6 +106,7 @@ class VideoPrefs {
     'fontSize': fontSize,
     'aspect': aspect.name,
     'preferPtAudio': preferPtAudio,
+    'skipIntros': skipIntros,
   };
 
   static VideoPrefs fromJson(Map<String, dynamic> json) {
@@ -115,6 +122,7 @@ class VideoPrefs {
       // (Preencher/Esticar valem só para o vídeo em que foram escolhidos).
       aspect: VideoAspect.original,
       preferPtAudio: json['preferPtAudio'] is bool ? json['preferPtAudio'] as bool : d.preferPtAudio,
+      skipIntros: json['skipIntros'] is bool ? json['skipIntros'] as bool : d.skipIntros,
     );
   }
 

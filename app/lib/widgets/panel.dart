@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../util/fonts.dart';
 import '../util/device.dart';
 import 'focus_tile.dart';
 
@@ -59,7 +60,7 @@ class AppPanel extends StatelessWidget {
       return Device.isTv ? _FirstFocus(child: dialog) : dialog;
     }
     final theme = Theme.of(context);
-    const label = TextStyle(fontSize: 15, fontWeight: FontWeight.w700);
+    final label = appText(size: 15, weight: FontWeight.w700);
     return Theme(
       data: theme.copyWith(
         filledButtonTheme: FilledButtonThemeData(

@@ -184,3 +184,228 @@ async fn baixa_de_um_seeder_local_e_serve_com_range() {
     engine.shutdown().await;
     seeder.stop().await;
 }
+
+/// Temporada num torrent só: com o episódio 1 aberto, abrir o 2 precisa baixar o
+/// arquivo do 2.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn segundo_episodio_do_mesmo_torrent() {
+    if std::net::UdpSocket::bind("[::]:0").is_err() {
+        eprintln!("PULADO: este sistema não tem suporte a IPv6, que o librqbit exige");
+        return;
+    }
+    let seed_dir = tempfile::tempdir().unwrap();
+    let leech_dir = tempfile::tempdir().unwrap();
+    let season = seed_dir.path().join("Serie.S01");
+    std::fs::create_dir(&season).unwrap();
+    let second: Vec<u8> = content().iter().map(|b| b ^ 0x5a).collect();
+    std::fs::write(season.join("S01E01.mp4"), content()).unwrap();
+    std::fs::write(season.join("S01E02.mp4"), &second).unwrap();
+    let created = create_torrent(
+        &season,
+        CreateTorrentOptions {
+            name: None,
+            trackers: vec![],
+            piece_length: Some(256 * 1024),
+        },
+        &BlockingSpawner::new(2),
+    )
+    .await
+    .unwrap();
+    let info_hash = created.info_hash().as_string();
+    let seeder = Session::new_with_opts(
+        seed_dir.path().to_path_buf(),
+        SessionOptions {
+            dht: None,
+            ipv4_only: true,
+            disable_local_service_discovery: true,
+            listen: Some(ListenerOptions {
+                listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                enable_upnp_port_forwarding: false,
+                ipv4_only: true,
+                ..ListenerOptions::default()
+            }),
+            ..SessionOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let seeding = seeder
+        .add_torrent(
+            AddTorrent::from_bytes(created.as_bytes().unwrap()),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                output_folder: Some(season.to_string_lossy().into_owned()),
+                ..AddTorrentOptions::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    seeding.wait_until_initialized().await.unwrap();
+    assert!(seeding.stats().finished);
+    let seed_addr: SocketAddr = (Ipv4Addr::LOCALHOST, seeder.listen_addr().unwrap().port()).into();
+
+    let engine = Engine::start(EngineConfig {
+        dht: false,
+        upnp: false,
+        ..EngineConfig::new(leech_dir.path())
+    })
+    .await
+    .unwrap();
+    let request = |i: usize| OpenRequest {
+        info_hash: info_hash.clone(),
+        initial_peers: vec![seed_addr],
+        file_idx: Some(i),
+        max_added: 30,
+        ..OpenRequest::default()
+    };
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    // (com o anterior ainda aberto, depois com ele fechado, como o app faz)
+    for reopen in [false, true] {
+        let first = engine.open(&request(0)).await.unwrap();
+        if reopen {
+            engine.close(&first.hash, true).await.unwrap();
+        }
+        let next = tokio::time::timeout(Duration::from_secs(30), engine.open(&request(1)))
+            .await
+            .expect("o segundo episódio precisa abrir")
+            .unwrap();
+        assert_eq!(next.file_idx, 1);
+        let selected = engine.snapshot(&next.hash).unwrap().total_bytes;
+        assert!(selected < 2 * SIZE as u64, "só um episódio selecionado");
+        let body = tokio::time::timeout(Duration::from_secs(60), async {
+            let r = http.get(&next.stream_url).send().await.unwrap();
+            r.bytes().await.unwrap()
+        })
+        .await
+        .unwrap();
+        assert!(body[..] == second[..], "veio outro arquivo");
+        engine.close(&next.hash, true).await.unwrap();
+    }
+    engine.shutdown().await;
+    seeder.stop().await;
+}
+
+/// A prévia da barra de tempo: na parte que falta ela é recusada na hora (sem
+/// segurar o player nem pedir nada), e a busca traz só a peça daquele ponto.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn previa_nao_espera_e_busca_so_a_peca() {
+    if std::net::UdpSocket::bind("[::]:0").is_err() {
+        eprintln!("PULADO: este sistema não tem suporte a IPv6, que o librqbit exige");
+        return;
+    }
+    const BIG: usize = 48 * 1024 * 1024;
+    let seed_dir = tempfile::tempdir().unwrap();
+    let leech_dir = tempfile::tempdir().unwrap();
+    let file = seed_dir.path().join("Filme.Grande.2026.mp4");
+    let bytes: Vec<u8> = (0..BIG).map(|i| ((i * 31 + i / 7) % 251) as u8).collect();
+    std::fs::write(&file, &bytes).unwrap();
+    let created = create_torrent(
+        &file,
+        CreateTorrentOptions {
+            name: None,
+            trackers: vec![],
+            piece_length: Some(256 * 1024),
+        },
+        &BlockingSpawner::new(2),
+    )
+    .await
+    .unwrap();
+    let info_hash = created.info_hash().as_string();
+    let seeder = Session::new_with_opts(
+        seed_dir.path().to_path_buf(),
+        SessionOptions {
+            dht: None,
+            ipv4_only: true,
+            disable_local_service_discovery: true,
+            listen: Some(ListenerOptions {
+                listen_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                enable_upnp_port_forwarding: false,
+                ipv4_only: true,
+                ..ListenerOptions::default()
+            }),
+            ..SessionOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let seeding = seeder
+        .add_torrent(
+            AddTorrent::from_bytes(created.as_bytes().unwrap()),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                output_folder: Some(seed_dir.path().to_string_lossy().into_owned()),
+                ..AddTorrentOptions::default()
+            }),
+        )
+        .await
+        .unwrap()
+        .into_handle()
+        .unwrap();
+    seeding.wait_until_initialized().await.unwrap();
+    let seed_addr: SocketAddr = (Ipv4Addr::LOCALHOST, seeder.listen_addr().unwrap().port()).into();
+
+    // Internet lenta: o arquivo inteiro levaria uns 50 s.
+    let engine = Engine::start(EngineConfig {
+        dht: false,
+        upnp: false,
+        download_bps: Some(1024 * 1024),
+        ..EngineConfig::new(leech_dir.path())
+    })
+    .await
+    .unwrap();
+    let opened = tokio::time::timeout(
+        Duration::from_secs(30),
+        engine.open(&OpenRequest {
+            info_hash: info_hash.clone(),
+            initial_peers: vec![seed_addr],
+            max_added: 30,
+            ..OpenRequest::default()
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let hash = opened.hash;
+
+    let at = BIG - 5_000_000;
+    let preview = format!("{}?preview", opened.stream_url);
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let ask = || async {
+        let sent = http
+            .get(&preview)
+            .header("range", format!("bytes={at}-{}", at + 999))
+            .send()
+            .await?;
+        sent.bytes().await
+    };
+    // Sem nada anotado, não há o que buscar.
+    assert!(!engine.preview_fetch(&hash, Duration::from_secs(5)).await);
+
+    let refused = tokio::time::timeout(Duration::from_secs(2), ask()).await;
+    assert!(refused.expect("não pode esperar a peça").is_err());
+    assert!(engine.preview_missed());
+
+    // Mudou de ponto no meio da busca: ela para.
+    let (gave_up, _) = tokio::join!(
+        engine.preview_fetch(&hash, Duration::from_secs(20)),
+        async {
+            tokio::task::yield_now().await;
+            engine.preview_clear();
+        }
+    );
+    assert!(!gave_up);
+
+    // De novo, agora esperando a peça chegar.
+    assert!(ask().await.is_err());
+    assert!(engine.preview_fetch(&hash, Duration::from_secs(20)).await);
+    assert!(ask().await.unwrap()[..] == bytes[at..at + 1000]);
+    assert!(!engine.preview_missed());
+    let progress = engine.snapshot(&hash).unwrap().progress_bytes;
+    assert!(
+        progress < BIG as u64 / 2,
+        "veio mais do que a peça: {progress}"
+    );
+    engine.close(&hash, true).await.unwrap();
+}

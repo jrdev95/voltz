@@ -17,9 +17,11 @@ trackerboost-updater = { path = "../updater" }
 librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 # Servidor HTTP do streaming local (o que a especificação recomenda).
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "signal", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "signal", "fs", "sync"] }
 # Converte o arquivo do torrent (AsyncRead) num corpo HTTP em streaming.
 tokio-util = { version = "0.7", features = ["io"] }
+# Olha os pedaços da prévia passando, para anotar onde faltou.
+tokio-stream = "0.1"
 # Token aleatório na URL do streaming.
 getrandom = "0.4"
 # librqbit devolve anyhow::Error; usamos o mesmo tipo na fronteira.

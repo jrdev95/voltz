@@ -14,6 +14,12 @@ void main() {
     expect(g[2].$1, 'PC');
   });
 
+  test('tablets e emuladores têm grupo próprio', () {
+    final g = groupNotes('- Áudio marcado\n- Tablets e emuladores: mesmo visual do computador');
+    expect(g[1].$1, 'Tablets e emuladores');
+    expect(g[1].$2.single, 'Mesmo visual do computador');
+  });
+
   test('dois-pontos no meio da frase não viram aparelho', () {
     final g = groupNotes('Correções: legenda e áudio');
     expect(g.single.$1, '');

@@ -29,7 +29,7 @@ class _TouchAction extends StatelessWidget {
       disabledForegroundColor: Colors.white70,
       minimumSize: const Size.square(48),
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      textStyle: appText(size: 14, weight: FontWeight.w600),
     );
     final onPressed = busy ? null : onTap;
     if (!showLabel) {

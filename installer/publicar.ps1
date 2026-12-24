@@ -103,7 +103,11 @@ try {
 
     # ---- Publica ----
     Run 'git' @('add', '-A')
-    Run 'git' @('commit', '-m', "Voltz $Versao")
+    # As novidades vão na descrição do commit. Por arquivo: o Windows PowerShell
+    # estraga aspas e quebras de linha passadas direto a um programa.
+    $message = Join-Path $dist 'commit.txt'
+    [IO.File]::WriteAllText($message, "Voltz $Versao`n`n$($Novidades.Trim())`n", $utf8)
+    Run 'git' @('commit', '-F', $message)
     $published = $true # daqui em diante, o número novo já está no histórico
     Run 'git' @('push', 'origin', 'HEAD')
     # Rascunho primeiro: os apps só enxergam a versão com todos os arquivos lá.

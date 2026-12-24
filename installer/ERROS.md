@@ -10,11 +10,13 @@
 | 105 | Outra falha de rede | Tentar mais tarde |
 | 201 a 204 | Link do addon errado, incompleto ou inseguro | Copiar o link de novo |
 | 301 a 304 | Resposta do addon inválida, grande demais ou sem o conteúdo | Tentar mais tarde ou trocar de addon |
+| 305 | Nenhum addon tem fonte para o episódio | Tentar mais tarde ou instalar outro addon |
 | 401 a 599 | Código HTTP do próprio servidor (404, 503...) | Ver a dica na tela |
 | 701 | Sem espaço no aparelho | Liberar espaço |
 | 702 | Nenhum par respondeu | Escolher outra opção com mais seeds |
 | 703 a 705 | Torrent sem vídeo, ou o motor não abriu | Escolher outra opção ou reabrir o app |
 | 706 | Sem permissão para gravar | Trocar a pasta do cache |
+| 707 | O vídeo foi encerrado antes da hora | Voltar e abrir de novo |
 | 801 | Valor recusado nos ajustes | A mensagem diz o que é aceito |
 | 901 | Atualização assinada com outra chave | Desinstalar o app e instalar a versão nova |
 | 902 | O arquivo da atualização não passou na conferência | Tentar de novo |

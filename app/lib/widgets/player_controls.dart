@@ -6,8 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart' show NativePlayer, Player, SubtitleTrack;
 import 'package:media_kit_video/media_kit_video.dart' show VideoState;
 
+import '../player/frame_preview.dart';
 import '../player/next_episode.dart';
 import '../player/playback_metrics.dart';
+import '../player/skip_times.dart';
 import '../player/tracks.dart';
 import '../player/video_prefs.dart';
 import '../src/rust/api/player.dart' as engine;
@@ -18,6 +20,7 @@ import 'focus_tile.dart';
 import 'loading_logo.dart';
 import 'pressable.dart';
 import 'side_nav.dart' show accent;
+import '../util/fonts.dart';
 
 part 'player_touch.dart';
 
@@ -56,6 +59,24 @@ class PlayerHud extends ChangeNotifier {
   set decoder(String? v) {
     if (v == _decoder) return;
     _decoder = v;
+    notifyListeners();
+  }
+
+  /// Resumo e abertura deste episódio, quando se sabe onde ficam.
+  List<SkipTime> get skips => _skips;
+  List<SkipTime> _skips = const [];
+
+  set skips(List<SkipTime> v) {
+    _skips = v;
+    notifyListeners();
+  }
+
+  /// Imagens da barra de tempo (existe depois que a mídia abre).
+  FramePreview? get preview => _preview;
+  FramePreview? _preview;
+
+  set preview(FramePreview? v) {
+    _preview = v;
     notifyListeners();
   }
 
@@ -132,6 +153,9 @@ class _PlayerControlsState extends State<PlayerControls> {
   static const _nextCardAt = Duration(seconds: 40);
   static const _countdownFrom = 10;
 
+  /// Quanto o botão de pular fica sozinho na tela; depois, só com os controles.
+  static const _skipAlone = Duration(seconds: 10);
+
   // Com o foco aqui, as teclas comandam o vídeo; num botão, navegam entre eles.
   // Fora da navegação por setas: ocupa a tela toda, e do play a seta para o lado
   // acharia este "botão" gigante antes dos de áudio e legenda.
@@ -140,6 +164,7 @@ class _PlayerControlsState extends State<PlayerControls> {
   final _panelFocus = FocusScopeNode();
   final _tabNodes = {for (final p in _Panel.values) p: FocusNode()};
   final _nextFocus = FocusNode();
+  final _skipFocus = FocusNode();
   final _subs = <StreamSubscription<Object?>>[];
   Timer? _hideTimer;
   bool _visible = true;
@@ -183,6 +208,18 @@ class _PlayerControlsState extends State<PlayerControls> {
   int? _countdown;
   Timer? _countdownTimer;
 
+  // Botão de pular resumo ou abertura.
+  SkipTime? _skip; // o trecho em que o vídeo está
+  Duration _skipSince = Duration.zero; // onde entrou nele
+  bool _skipFresh = false; // acabou de entrar: aparece mesmo sem os controles
+
+  // Escolhendo um ponto na barra de tempo, com a prévia na tela.
+  bool _previewing = false;
+
+  // TV: ponto escolhido com ◀ ▶; o vídeo só vai para lá quando elas param.
+  Duration? _scrub;
+  Timer? _scrubTimer;
+
   TapDownDetails? _doubleTap; // onde e com o quê foi o duplo toque
 
   Player get _p => widget.player;
@@ -204,6 +241,7 @@ class _PlayerControlsState extends State<PlayerControls> {
         s.position.listen((v) {
           _onTime(_position, v, () => _position = v);
           _checkNextCard();
+          _checkSkip();
         }),
       )
       ..add(s.duration.listen((v) => setState(() => _duration = v)))
@@ -245,6 +283,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     _hideTimer?.cancel();
     _countdownTimer?.cancel();
     _stallTimer?.cancel();
+    _scrubTimer?.cancel();
     _focus.dispose();
     _playFocus.dispose();
     _panelFocus.dispose();
@@ -252,6 +291,7 @@ class _PlayerControlsState extends State<PlayerControls> {
       n.dispose();
     }
     _nextFocus.dispose();
+    _skipFocus.dispose();
     super.dispose();
   }
 
@@ -273,9 +313,15 @@ class _PlayerControlsState extends State<PlayerControls> {
     if (!_visible) setState(() => _visible = true);
     _hideTimer = Timer(_hideAfter, () {
       if (!mounted || !_playing || _panel != null) return;
+      if (_previewing) return _wake(); // o mouse ou o dedo ainda está na barra
       setState(() => _visible = false);
       // O botão em foco some junto: as teclas voltam a comandar o vídeo.
-      if (_countdown == null && _focus.hasFocus && !_focus.hasPrimaryFocus) _focus.requestFocus();
+      if (_countdown == null &&
+          _focus.hasFocus &&
+          !_focus.hasPrimaryFocus &&
+          !(_skipFresh && _skipFocus.hasFocus)) {
+        _focus.requestFocus();
+      }
     });
   }
 
@@ -301,6 +347,31 @@ class _PlayerControlsState extends State<PlayerControls> {
       seconds < 0 ? Icons.replay_10_rounded : Icons.forward_10_rounded,
       side: Device.isPhone ? seconds.sign * 0.7 : 0,
     );
+  }
+
+  /// ◀ ▶ com o foco no vídeo. Na TV, andam pela barra com a prévia.
+  void _arrowSeek(int seconds) {
+    if (!Device.isTv || _duration <= Duration.zero) return _seekBy(seconds);
+    var target = (_scrub ?? _position) + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    if (target > _duration) target = _duration;
+    setState(() => _scrub = target);
+    _wake();
+    _scrubTimer?.cancel();
+    _scrubTimer = Timer(const Duration(milliseconds: 900), _endScrub);
+  }
+
+  /// Vai para o ponto escolhido, ou desiste dele.
+  void _endScrub({bool cancel = false}) {
+    _scrubTimer?.cancel();
+    final target = _scrub;
+    if (target == null || !mounted) return;
+    setState(() {
+      _scrub = null;
+      // A barra já fica no ponto novo, sem voltar ao antigo por um instante.
+      if (!cancel) _position = target;
+    });
+    cancel ? _wake() : _seekTo(target);
   }
 
   void _seekTo(Duration target) {
@@ -354,7 +425,9 @@ class _PlayerControlsState extends State<PlayerControls> {
   /// Botão Voltar do Android: fecha o painel, depois esconde os botões e só
   /// então sai do vídeo.
   void _onSystemBack() {
-    if (_panel != null) {
+    if (_scrub != null) {
+      _endScrub(cancel: true);
+    } else if (_panel != null) {
       _closePanel();
     } else {
       _focus.requestFocus();
@@ -418,6 +491,40 @@ class _PlayerControlsState extends State<PlayerControls> {
     }
   }
 
+  /// Entrou ou saiu de um trecho que dá para pular?
+  void _checkSkip() {
+    SkipTime? now;
+    for (final s in widget.hud.skips) {
+      if (s.contains(_position)) now = s;
+    }
+    if (now != _skip) _skipSince = _position;
+    // Voltou no tempo dentro do trecho: conta de novo.
+    if (_position < _skipSince) _skipSince = _position;
+    final fresh = now != null && _position - _skipSince < _skipAlone;
+    if (now == _skip && fresh == _skipFresh) return;
+    final entered = now != null && now != _skip;
+    setState(() {
+      _skip = now;
+      _skipFresh = fresh;
+    });
+    if (!Device.isTv || !_isTop) return;
+    if (entered && _focus.hasPrimaryFocus) {
+      // OK já pula; ◀ ▶ continuam avançando e voltando.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _skip != null) _skipFocus.requestFocus();
+      });
+    } else if (_skipFocus.hasFocus && (now == null || !fresh && !_visible)) {
+      _focus.requestFocus();
+    }
+  }
+
+  void _skipNow() {
+    final skip = _skip;
+    if (skip == null) return;
+    _focus.requestFocus();
+    _seekTo(skip.end);
+  }
+
   void _dismissNext() {
     _countdownTimer?.cancel();
     setState(() {
@@ -468,6 +575,18 @@ class _PlayerControlsState extends State<PlayerControls> {
         k == LogicalKeyboardKey.space;
     if (navigation && !node.hasPrimaryFocus) {
       _wake();
+      // TV, no botão de pular: ◀ ▶ são do vídeo, e ▼ vai para os botões.
+      if (Device.isTv && _skipFocus.hasPrimaryFocus) {
+        if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) {
+          _focus.requestFocus();
+          _arrowSeek(k == LogicalKeyboardKey.arrowLeft ? -10 : 10);
+          return KeyEventResult.handled;
+        }
+        if (k == LogicalKeyboardKey.arrowDown) {
+          _playFocus.requestFocus();
+          return KeyEventResult.handled;
+        }
+      }
       // TV: ▲ sai dos botões para a barra de tempo, onde ◀ ▶ avançam e voltam.
       if (Device.isTv && k == LogicalKeyboardKey.arrowUp && _panel == null && _countdown == null) {
         _focus.requestFocus();
@@ -478,7 +597,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     if (k == LogicalKeyboardKey.select ||
         k == LogicalKeyboardKey.gameButtonA ||
         k == LogicalKeyboardKey.enter) {
-      if (e is KeyDownEvent) _togglePlay();
+      if (e is KeyDownEvent) _scrub != null ? _endScrub() : _togglePlay();
       return KeyEventResult.handled;
     }
     // TV: ▼ leva aos botões, ▲ só mostra os controles (o volume é o da TV).
@@ -490,9 +609,9 @@ class _PlayerControlsState extends State<PlayerControls> {
     if (k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.keyK) {
       if (e is KeyDownEvent) _togglePlay();
     } else if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.keyJ) {
-      _seekBy(-10);
+      _arrowSeek(-10);
     } else if (k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.keyL) {
-      _seekBy(10);
+      _arrowSeek(10);
     } else if (k == LogicalKeyboardKey.arrowUp) {
       _setVolume(_volume + 5);
       _flash(Icons.volume_up_rounded);
@@ -512,6 +631,8 @@ class _PlayerControlsState extends State<PlayerControls> {
       _flash(Icons.subtitles_rounded);
     } else if (k == LogicalKeyboardKey.keyN && e is KeyDownEvent && widget.hud.next != null) {
       _playNext();
+    } else if (k == LogicalKeyboardKey.keyS && e is KeyDownEvent && _skip != null) {
+      _skipNow();
     } else if (k == LogicalKeyboardKey.escape && e is KeyDownEvent) {
       if (_panel != null) {
         _closePanel();
@@ -564,7 +685,9 @@ class _PlayerControlsState extends State<PlayerControls> {
     return PopScope(
       canPop:
           !Device.isAndroid ||
-          _panel == null && !(Device.isTv && _visible && _playing && !_focus.hasPrimaryFocus),
+          _panel == null &&
+              _scrub == null &&
+              !(Device.isTv && _visible && _playing && !_focus.hasPrimaryFocus),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _onSystemBack();
       },
@@ -663,15 +786,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                                   children: [
                                     _TimeText(formatClock(_position)),
                                     const SizedBox(width: 14),
-                                    Expanded(
-                                      child: _SeekBar(
-                                        position: _position,
-                                        duration: _duration,
-                                        buffer: _buffer,
-                                        selected: Device.isTv && _focus.hasPrimaryFocus,
-                                        onSeek: _seekTo,
-                                      ),
-                                    ),
+                                    Expanded(child: _seekBar()),
                                     const SizedBox(width: 14),
                                     _TimeText('-${formatClock(remaining)}'),
                                   ],
@@ -741,6 +856,23 @@ class _PlayerControlsState extends State<PlayerControls> {
                     player: _p,
                     visible: _stalled,
                   ),
+                ),
+              // Pular resumo ou abertura: em cima da barra de tempo, sempre no
+              // mesmo lugar, com ou sem os controles.
+              if (_skip != null &&
+                  !_previewing &&
+                  _scrub == null &&
+                  !counting &&
+                  _panel == null &&
+                  (_skipFresh || show))
+                Positioned(
+                  right: (isCompact(context) ? 20 : 28) + safe.right,
+                  bottom: phone
+                      ? 108 + safe.bottom
+                      : _desktop
+                      ? 116
+                      : 132,
+                  child: _SkipButton(label: _skip!.kind.label, focusNode: _skipFocus, onTap: _skipNow),
                 ),
               // Painel lateral.
               Positioned(
@@ -856,7 +988,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _SeekBar(position: _position, duration: _duration, buffer: _buffer, onSeek: _seekTo),
+        _seekBar(),
         const SizedBox(height: 4),
         Row(
           spacing: 2,
@@ -914,6 +1046,17 @@ class _PlayerControlsState extends State<PlayerControls> {
       ],
     );
   }
+
+  Widget _seekBar() => _SeekBar(
+    position: _position,
+    duration: _duration,
+    buffer: _buffer,
+    preview: widget.hud.preview,
+    selected: Device.isTv && _focus.hasPrimaryFocus,
+    scrub: _scrub,
+    onPreviewing: (v) => setState(() => _previewing = v),
+    onSeek: _seekTo,
+  );
 
   /// Celular: título em cima, tocar e pular no meio da tela, tempo e atalhos
   /// embaixo. Só os botões pegam o toque; no resto da tela, um toque
@@ -998,14 +1141,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                   spacing: 16,
                   children: [
                     _TimeText(formatClock(_position)),
-                    Expanded(
-                      child: _SeekBar(
-                        position: _position,
-                        duration: _duration,
-                        buffer: _buffer,
-                        onSeek: _seekTo,
-                      ),
-                    ),
+                    Expanded(child: _seekBar()),
                     _TimeText('-${formatClock(remaining)}'),
                   ],
                 ),
@@ -1339,15 +1475,26 @@ class _VolumeControlState extends State<_VolumeControl> {
 }
 
 /// Barra de tempo: trilho, parte já carregada, parte assistida e bolinha.
-/// Engrossa no hover e mostra o tempo do ponto sob o mouse.
+/// Engrossa no hover e mostra o quadro e o tempo do ponto sob o mouse.
 class _SeekBar extends StatefulWidget {
   const _SeekBar({
     required this.position,
     required this.duration,
     required this.buffer,
     required this.onSeek,
+    required this.preview,
+    required this.onPreviewing,
     this.selected = false,
+    this.scrub,
   });
+
+  final FramePreview? preview;
+
+  /// O mouse ou o dedo entrou na barra, ou saiu dela.
+  final ValueChanged<bool> onPreviewing;
+
+  /// TV: ponto escolhido com ◀ ▶, para onde o vídeo ainda não foi.
+  final Duration? scrub;
 
   /// TV: a barra está com o foco (◀ ▶ avançam e voltam).
   final bool selected;
@@ -1372,6 +1519,32 @@ class _SeekBarState extends State<_SeekBar> {
     return total <= 0 ? 0 : (d.inMilliseconds / total).clamp(0.0, 1.0);
   }
 
+  @override
+  void didUpdateWidget(_SeekBar old) {
+    super.didUpdateWidget(old);
+    final scrub = widget.scrub;
+    if (scrub == old.scrub) return;
+    // Avisa quem desenha a prévia: só depois deste desenho.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.scrub != scrub) return;
+      scrub == null ? widget.preview?.hide() : widget.preview?.show(scrub, widget.duration);
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.preview?.hide();
+    super.dispose();
+  }
+
+  /// Ponteiro em [x] na barra de largura [w]; `null` quando sai dela.
+  void _point(double? x, double w) {
+    final was = _hoverX != null;
+    setState(() => _hoverX = x?.clamp(0.0, w));
+    x == null ? widget.preview?.hide() : widget.preview?.show(_at(x / w), widget.duration);
+    if (was != (x != null)) widget.onPreviewing(x != null);
+  }
+
   Duration _at(double f) => widget.duration * f.clamp(0.0, 1.0);
 
   @override
@@ -1379,28 +1552,38 @@ class _SeekBarState extends State<_SeekBar> {
     return LayoutBuilder(
       builder: (context, c) {
         final w = c.maxWidth;
-        final active = widget.selected || _hoverX != null || _dragValue != null;
-        final played = _dragValue ?? _fraction(widget.position);
+        final active = widget.selected || widget.scrub != null || _hoverX != null || _dragValue != null;
+        final played = _dragValue ?? _fraction(widget.scrub ?? widget.position);
+        final bubbleX = widget.scrub != null ? w * played : _hoverX;
         final loaded = _fraction(widget.buffer);
         final barH = active ? 7.0 : 4.0;
         return MouseRegion(
           cursor: SystemMouseCursors.click,
-          onHover: (e) => setState(() => _hoverX = e.localPosition.dx),
-          onExit: (_) => setState(() => _hoverX = null),
+          onHover: (e) => _point(e.localPosition.dx, w),
+          // Arrastando com o botão apertado, o mouse pode sair da barra.
+          onExit: (_) => _dragValue == null ? _point(null, w) : null,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapUp: (e) => widget.onSeek(_at(e.localPosition.dx / w)),
-            onHorizontalDragStart: (e) => setState(() => _dragValue = e.localPosition.dx / w),
-            onHorizontalDragUpdate: (e) => setState(() {
+            onHorizontalDragStart: (e) {
               _dragValue = (e.localPosition.dx / w).clamp(0.0, 1.0);
-              _hoverX = e.localPosition.dx.clamp(0.0, w);
-            }),
+              _point(e.localPosition.dx, w);
+            },
+            onHorizontalDragUpdate: (e) {
+              _dragValue = (e.localPosition.dx / w).clamp(0.0, 1.0);
+              _point(e.localPosition.dx, w);
+            },
+            onHorizontalDragCancel: () {
+              if (_dragValue == null) return; // foi só um clique
+              _dragValue = null;
+              _point(null, w);
+            },
             onHorizontalDragEnd: (_) {
               final v = _dragValue;
-              setState(() {
-                _dragValue = null;
-                if (Device.isAndroid) _hoverX = null; // dedo solto: some a prévia
-              });
+              _dragValue = null;
+              // Solto, a prévia some; o mouse que ainda estiver na barra a traz de
+              // volta no próximo movimento.
+              _point(null, w);
               if (v != null) widget.onSeek(_at(v));
             },
             child: SizedBox(
@@ -1444,25 +1627,16 @@ class _SeekBarState extends State<_SeekBar> {
                       ),
                     ),
                   ),
-                  if (_hoverX != null && widget.duration > Duration.zero)
+                  if (bubbleX != null && widget.duration > Duration.zero)
                     Positioned(
-                      left: (_hoverX! - 34).clamp(0.0, (w - 68).clamp(0.0, double.infinity)),
+                      left: 0,
+                      right: 0,
                       bottom: _height - 2,
-                      child: Container(
-                        width: 68,
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xE61A1A1A),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          formatClock(_at(_hoverX! / w)),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                          ),
+                      child: CustomSingleChildLayout(
+                        delegate: _AtX(bubbleX),
+                        child: _PreviewBubble(
+                          preview: widget.preview,
+                          time: widget.scrub ?? _at(bubbleX / w),
                         ),
                       ),
                     ),
@@ -1472,6 +1646,137 @@ class _SeekBarState extends State<_SeekBar> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Centraliza o balão em [x], sem deixar que ele passe das pontas da barra.
+class _AtX extends SingleChildLayoutDelegate {
+  const _AtX(this.x);
+
+  final double x;
+
+  @override
+  Size getSize(BoxConstraints constraints) => Size(constraints.maxWidth, 0);
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => const BoxConstraints();
+
+  @override
+  Offset getPositionForChild(Size size, Size child) => Offset(
+    (x - child.width / 2).clamp(0.0, (size.width - child.width).clamp(0.0, double.infinity)),
+    -child.height,
+  );
+
+  @override
+  bool shouldRelayout(_AtX old) => old.x != x;
+}
+
+/// Quadro e tempo do ponto escolhido na barra. Sem imagem, só o tempo.
+class _PreviewBubble extends StatelessWidget {
+  const _PreviewBubble({required this.preview, required this.time});
+
+  final FramePreview? preview;
+  final Duration time;
+
+  static final double _width = Device.isTv ? 256 : (Device.isPhone ? 168 : 216);
+
+  @override
+  Widget build(BuildContext context) {
+    final label = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      child: Text(
+        formatClock(time),
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: Device.isTv ? 15 : 12.5,
+          fontWeight: FontWeight.w700,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+    final preview = this.preview;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: const Color(0xE61A1A1A), borderRadius: BorderRadius.circular(8)),
+      child: preview == null
+          ? label
+          : ValueListenableBuilder(
+              valueListenable: preview.shot,
+              builder: (context, shot, _) {
+                final image = shot.image;
+                if (image == null && !shot.loading) return label;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(3, 3, 3, 0),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SizedBox(
+                          width: _width,
+                          height: _width * (image == null ? 9 / 16 : image.height / image.width),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              const ColoredBox(color: Colors.black),
+                              if (image != null)
+                                RawImage(
+                                  image: image,
+                                  fit: BoxFit.cover,
+                                  filterQuality: FilterQuality.medium,
+                                  // O quadro anterior, escurecido, até o deste ponto chegar.
+                                  opacity: AlwaysStoppedAnimation(shot.loading ? 0.35 : 1),
+                                ),
+                              if (shot.loading) const _LateSpinner(),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    label,
+                  ],
+                );
+              },
+            ),
+    );
+  }
+}
+
+/// Só aparece quando a imagem demora, para não piscar a cada movimento.
+class _LateSpinner extends StatefulWidget {
+  const _LateSpinner();
+
+  @override
+  State<_LateSpinner> createState() => _LateSpinnerState();
+}
+
+class _LateSpinnerState extends State<_LateSpinner> {
+  late final Timer _timer;
+  bool _late = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) setState(() => _late = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_late) return const SizedBox.shrink();
+    return const Center(
+      child: SizedBox.square(
+        dimension: 22,
+        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
+      ),
     );
   }
 }
@@ -2011,6 +2316,56 @@ class _StyleEditor extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// "Pular abertura" e "Pular resumo".
+class _SkipButton extends StatefulWidget {
+  const _SkipButton({required this.label, required this.focusNode, required this.onTap});
+
+  final String label;
+  final FocusNode focusNode;
+  final VoidCallback onTap;
+
+  @override
+  State<_SkipButton> createState() => _SkipButtonState();
+}
+
+class _SkipButtonState extends State<_SkipButton> {
+  bool _on = false;
+
+  @override
+  Widget build(BuildContext context) {
+    // TV: branco só com o foco, como no resto do app.
+    final white = !Device.isTv || _on;
+    final fg = white ? const Color(0xFF141414) : Colors.white;
+    return Pressable(
+      focusNode: widget.focusNode,
+      onHighlight: (v) => setState(() => _on = v),
+      onTap: widget.onTap,
+      child: AnimatedContainer(
+        duration: Motion.fast,
+        padding: const EdgeInsets.fromLTRB(18, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: white
+              ? Colors.white.withValues(alpha: _on || Device.isTv ? 1 : 0.92)
+              : const Color(0xD92A2A2A),
+          borderRadius: BorderRadius.circular(corner(24)),
+          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 16, offset: Offset(0, 4))],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            Text(
+              widget.label,
+              style: TextStyle(color: fg, fontSize: 15, fontWeight: FontWeight.w700),
+            ),
+            Icon(Icons.fast_forward_rounded, color: fg, size: 22),
+          ],
+        ),
+      ),
     );
   }
 }

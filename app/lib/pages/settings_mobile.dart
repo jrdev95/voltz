@@ -50,6 +50,13 @@ class _MobileSettings extends StatelessWidget {
                 on: page._probe,
                 onChanged: page._setProbe,
               ),
+              SettingRow.toggle(
+                icon: Icons.fast_forward_rounded,
+                title: 'Pular abertura e resumo',
+                subtitle: _SettingsPageState._skipAbout,
+                on: page._skipIntros,
+                onChanged: page._setSkipIntros,
+              ),
             ],
           ),
           SettingGroup(

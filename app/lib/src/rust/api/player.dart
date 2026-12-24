@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 
-            // These functions are ignored because they are not marked as `pub`: `metrics`, `sessions`
+            // These functions are ignored because they are not marked as `pub`: `metrics`, `opening`, `sessions`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Metrics`, `Phase`
 
 
@@ -21,6 +21,15 @@ Future<StreamStatus>  streamStatus({required String hash }) => RustLib.instance.
 
 /// Para a reprodução, fecha o torrent e apaga o que foi baixado.
 Future<void>  stopStream({required String hash }) => RustLib.instance.api.crateApiPlayerStopStream(hash: hash);
+
+/// A prévia da barra de tempo mudou de ponto ou sumiu: larga o que ela buscava.
+Future<void>  previewClear() => RustLib.instance.api.crateApiPlayerPreviewClear();
+
+/// Faltou algum pedaço do vídeo na última prévia? Então o quadro não vale.
+Future<bool>  previewMissed() => RustLib.instance.api.crateApiPlayerPreviewMissed();
+
+/// Busca só o pedaço do vídeo que faltou na última prévia. `true` se chegou.
+Future<bool>  previewFetch({required String hash }) => RustLib.instance.api.crateApiPlayerPreviewFetch(hash: hash);
 
 /// Métricas de reprodução medidas pelo player, para o histórico da fonte (e
 /// a nota dela na próxima vez). Tempos em ms; negativo = não medido.

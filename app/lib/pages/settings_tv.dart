@@ -104,6 +104,12 @@ class _TvSettings extends StatelessWidget {
       on: page._probe,
       onTap: () => page._setProbe(!page._probe),
     ),
+    TvRow(
+      title: 'Pular abertura e resumo',
+      about: '${_SettingsPageState._skipAbout}.',
+      on: page._skipIntros,
+      onTap: () => page._setSkipIntros(!page._skipIntros),
+    ),
     if (page.widget.onReloadCatalogs != null)
       TvRow(
         title: 'Recarregar catálogos',

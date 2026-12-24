@@ -17,9 +17,10 @@ use anyhow::{bail, Context};
 use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::{DhtPersistenceConfig, Id20};
 use librqbit::{
-    AddTorrent, AddTorrentOptions, DhtSessionConfig, ListenerMode, ListenerOptions, ManagedTorrent,
-    Session, SessionOptions,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, DhtSessionConfig, ListenerMode,
+    ListenerOptions, ManagedTorrent, Session, SessionOptions,
 };
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use trackerboost_core::magnet::{enrich_stream, InfoHash};
 use url::Url;
 
@@ -109,11 +110,17 @@ pub struct Snapshot {
     pub total_bytes: u64,
 }
 
+/// Quanto se baixa por vez para uma prévia: um quadro chave costuma caber.
+const PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
+
 pub struct Engine {
     session: Arc<Session>,
     stream_addr: SocketAddr,
     token: String,
     server: tokio::task::JoinHandle<()>,
+    miss: server::FirstMiss,
+    /// Avisa a busca em andamento que a prévia mudou de ponto.
+    preview_changed: tokio::sync::Notify,
 }
 
 impl Engine {
@@ -147,7 +154,8 @@ impl Engine {
         let token = server::random_token()?;
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let stream_addr = listener.local_addr()?;
-        let app = server::router(session.clone(), token.clone());
+        let miss = server::FirstMiss::default();
+        let app = server::router(session.clone(), token.clone(), miss.clone());
         let server = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
@@ -157,6 +165,8 @@ impl Engine {
             stream_addr,
             token,
             server,
+            miss,
+            preview_changed: tokio::sync::Notify::new(),
         })
     }
 
@@ -179,13 +189,15 @@ impl Engine {
             initial_peers: (!req.initial_peers.is_empty()).then(|| req.initial_peers.clone()),
             ..AddTorrentOptions::default()
         };
-        let handle = self
+        let added = self
             .session
             .add_torrent(AddTorrent::from_url(enriched.magnet.clone()), Some(opts))
             .await
-            .context("falha ao adicionar o torrent")?
-            .into_handle()
-            .context("o torrent não foi iniciado")?;
+            .context("falha ao adicionar o torrent")?;
+        // Já aberto (temporada num torrent só): as opções acima são ignoradas, e
+        // o arquivo escolhido continuaria sendo o do episódio anterior.
+        let reused = matches!(added, AddTorrentResponse::AlreadyManaged(..));
+        let handle = added.into_handle().context("o torrent não foi iniciado")?;
 
         handle
             .wait_until_initialized()
@@ -195,7 +207,12 @@ impl Engine {
 
         let files = file_list(&handle)?;
         let file_idx = match req.file_idx {
-            Some(i) if i < files.len() => i,
+            Some(i) if i < files.len() => {
+                if reused {
+                    self.session.update_only_files(&handle, &[i].into()).await?;
+                }
+                i
+            }
             Some(i) => bail!(
                 "fileIdx {i} não existe (o torrent tem {} arquivos)",
                 files.len()
@@ -222,6 +239,48 @@ impl Engine {
             trackers_added: enriched.added,
             time_to_metadata,
         })
+    }
+
+    /// A prévia da barra de tempo mudou de ponto (ou sumiu): esquece o que
+    /// faltava e larga a busca em andamento.
+    pub fn preview_clear(&self) {
+        *self.miss.lock().unwrap() = None;
+        self.preview_changed.notify_waiters();
+    }
+
+    /// Faltou algum pedaço do vídeo desde o último [`Self::preview_clear`]? Então
+    /// o quadro que o player mostrou pode ser de outro ponto.
+    pub fn preview_missed(&self) -> bool {
+        self.miss.lock().unwrap().is_some()
+    }
+
+    /// Baixa só o trecho que faltou na última tentativa de prévia. `true` quando
+    /// ele chegou; `false` se nada faltava, se demorou ou se a prévia mudou.
+    pub async fn preview_fetch(&self, hash: &InfoHash, timeout: Duration) -> bool {
+        let changed = self.preview_changed.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        let Some(miss) = self.miss.lock().unwrap().take() else {
+            return false;
+        };
+        if miss.hash != *hash {
+            return false;
+        }
+        let Some(handle) = self.handle(hash) else {
+            return false;
+        };
+        let fetch = async {
+            let mut file = handle
+                .stream_with(miss.file_idx, Some(PREVIEW_BYTES), false)
+                .await?;
+            file.seek(std::io::SeekFrom::Start(miss.offset)).await?;
+            tokio::io::copy(&mut file.take(PREVIEW_BYTES), &mut tokio::io::sink()).await?;
+            anyhow::Ok(())
+        };
+        tokio::select! {
+            _ = changed => false,
+            got = tokio::time::timeout(timeout, fetch) => matches!(got, Ok(Ok(()))),
+        }
     }
 
     pub fn snapshot(&self, hash: &InfoHash) -> Option<Snapshot> {

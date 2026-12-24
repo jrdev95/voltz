@@ -54,18 +54,18 @@ Future<NextEpisode?> findNextEpisode(WatchTarget current) async {
   return null;
 }
 
-/// Escolhe a fonte do próximo episódio:
+/// Escolhe a fonte de [target], o episódio seguinte ao que tocou em [current]:
 /// 1. a do mesmo lançamento (`bingeGroup` igual): mesma qualidade e idioma;
 /// 2. se a atual era link direto, o primeiro link direto;
 /// 3. senão, o torrent com a melhor nota da seleção inteligente (entre os
 ///    dublados / com áudio em português, se houver e a preferência pedir);
 /// 4. sem nota, o primeiro da lista.
 Future<api.StreamItem?> pickStreamFor(
-  NextEpisode next,
+  WatchTarget target,
   api.StreamItem current, {
   bool preferPt = true,
 }) async {
-  final groups = await api.streams(kind: next.target.kind, id: next.episode.id);
+  final groups = await api.streams(kind: target.kind, id: target.videoId);
   final all = groups.expand((g) => g.streams).toList();
   if (all.isEmpty) return null;
 

@@ -26,6 +26,7 @@ import 'widgets/search_field.dart';
 import 'widgets/side_nav.dart';
 import 'widgets/top_nav.dart';
 import 'widgets/tv_nav.dart';
+import 'util/fonts.dart';
 
 Future<void> main(List<String> args) async {
   PacedBinding.ensureInitialized();
@@ -122,7 +123,7 @@ ThemeData _theme() {
       style: FilledButton.styleFrom(
         shape: stadium,
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+        textStyle: appText(weight: FontWeight.w700, size: 14),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -130,13 +131,13 @@ ThemeData _theme() {
         shape: stadium,
         side: BorderSide(color: Colors.white.withValues(alpha: 0.18)),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        textStyle: appText(weight: FontWeight.w600),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         shape: stadium,
-        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        textStyle: appText(weight: FontWeight.w600),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
@@ -148,7 +149,7 @@ ThemeData _theme() {
         side: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
         selectedBackgroundColor: Colors.white.withValues(alpha: 0.16),
         selectedForegroundColor: Colors.white,
-        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        textStyle: appText(weight: FontWeight.w600),
       ),
     ),
     switchTheme: SwitchThemeData(
@@ -195,7 +196,7 @@ ThemeData _theme() {
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: const Color(0xFF2A2A2A),
-      contentTextStyle: const TextStyle(color: Colors.white),
+      contentTextStyle: appText(size: 14, color: Colors.white),
       shape: RoundedRectangleBorder(borderRadius: radius16),
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: Colors.white),

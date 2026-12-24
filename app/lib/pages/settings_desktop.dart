@@ -103,6 +103,11 @@ class _DesktopSettings extends StatelessWidget {
       about: 'Consulta nos trackers os seeders reais de cada fonte antes de você escolher.',
       control: Switch(value: page._probe, onChanged: page._setProbe),
     ),
+    DeskRow(
+      title: 'Pular abertura e resumo',
+      about: '${_SettingsPageState._skipAbout}.',
+      control: Switch(value: page._skipIntros, onChanged: page._setSkipIntros),
+    ),
     if (page.widget.onReloadCatalogs != null)
       DeskRow(
         title: 'Recarregar catálogos',

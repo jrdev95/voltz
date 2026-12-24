@@ -8,6 +8,7 @@ import '../src/rust/api/catalog.dart' as api;
 import '../src/rust/api/sources.dart' as sources;
 import '../player/language_pref.dart';
 import '../player/video_prefs.dart';
+import '../player/next_episode.dart';
 import '../player/watch_history.dart';
 import '../util/time.dart';
 import '../widgets/common.dart';
@@ -17,10 +18,12 @@ import '../widgets/panel.dart';
 import '../widgets/pressable.dart';
 import '../widgets/side_nav.dart' show accent;
 import '../widgets/smooth_scroll.dart';
+import '../widgets/watched_badge.dart';
 import '../util/app_error.dart';
 import '../util/device.dart';
 import '../util/tv.dart';
 import 'player_page.dart';
+import '../util/fonts.dart';
 
 part 'detail_desktop.dart';
 part 'detail_mobile.dart';
@@ -188,6 +191,7 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   void dispose() {
+    WatchHistory.instance.removeListener(_onHistory);
     _changes.dispose();
     _primaryNode.dispose();
     _streamNode.dispose();
@@ -208,6 +212,7 @@ class _DetailPageState extends State<DetailPage> {
   @override
   void initState() {
     super.initState();
+    WatchHistory.instance.addListener(_onHistory);
     _loadMeta();
     // Filme com id do IMDb: os streams não dependem da página completa.
     if (!widget.behindPlayer && widget.kind == 'movie' && widget.id.startsWith('tt')) {
@@ -242,6 +247,18 @@ class _DetailPageState extends State<DetailPage> {
     return null;
   }
 
+  String? _historySeen;
+
+  /// O histórico avisa a cada 5 s de vídeo; a página só se refaz se mudou algo
+  /// que ela mostra (o episódio em andamento ou um ✓).
+  void _onHistory() {
+    final e = _started;
+    final now = '${e?.target.videoId}/${e?.upNext}/${WatchHistory.instance.watchedCount}';
+    if (now == _historySeen || !mounted) return;
+    _historySeen = now;
+    setState(() {});
+  }
+
   bool get _isSeries => (_meta?.videos.isNotEmpty ?? false);
 
   Future<void> _loadMeta() async {
@@ -258,7 +275,7 @@ class _DetailPageState extends State<DetailPage> {
           _lastEpisode = t?.videoId;
           _season = seasons.contains(t?.season)
               ? t!.season
-              : seasons.firstWhere((s) => s > 0, orElse: () => seasons.first);
+              : _seasonToWatch(meta) ?? seasons.firstWhere((s) => s > 0, orElse: () => seasons.first);
         }
       });
       _loadMovieStreams();
@@ -418,7 +435,7 @@ class _DetailPageState extends State<DetailPage> {
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(52),
-                      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      textStyle: appText(size: 15, weight: FontWeight.w700),
                     ),
                     onPressed: best == null ? null : () => _play(best),
                     icon: const Icon(Icons.play_arrow_rounded, size: 26),
@@ -441,7 +458,7 @@ class _DetailPageState extends State<DetailPage> {
     return all.isEmpty ? null : all.first.$2;
   }
 
-  /// Volta ao que estava em andamento, na mesma fonte.
+  /// Volta ao que estava em andamento, na mesma fonte (ou abre o próximo episódio).
   void _resume(WatchEntry e) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -451,6 +468,7 @@ class _DetailPageState extends State<DetailPage> {
           backdrop: e.target.background,
           logo: e.target.logo,
           target: e.target,
+          upNext: e.upNext,
         ),
       ),
     );
@@ -470,6 +488,14 @@ class _DetailPageState extends State<DetailPage> {
         if (mounted && _episodeNode.parent != null) _episodeNode.requestFocus();
       });
     }
+  }
+
+  /// A temporada do primeiro episódio depois do último visto.
+  static int? _seasonToWatch(api.MetaDetail meta) {
+    final eps = meta.videos.where((v) => (v.season ?? 0) > 0).toList();
+    final last = eps.lastIndexWhere((v) => WatchHistory.instance.isWatched(v.id));
+    if (last < 0) return null;
+    return eps[last + 1 < eps.length ? last + 1 : last].season;
   }
 
   static List<int> _seasonsOf(api.MetaDetail meta) {
@@ -505,23 +531,84 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  /// O episódio do botão principal: o que vem depois do último visto da
+  /// temporada aberta, ou o primeiro dela.
+  api.Episode? get _primaryEpisode {
+    final eps = _meta!.videos.where((v) => (v.season ?? 0) == _season).toList();
+    final next = eps.lastIndexWhere((v) => WatchHistory.instance.isWatched(v.id)) + 1;
+    return next < eps.length ? eps[next] : eps.firstOrNull;
+  }
+
   /// Botão principal: filme toca o primeiro stream (os addons ordenam do melhor
   /// para o pior); série abre o primeiro episódio da temporada no painel.
   VoidCallback? get _primaryAction {
     if (_isSeries) {
-      final eps = _meta!.videos.where((v) => (v.season ?? 0) == _season).toList();
-      return eps.isEmpty ? null : () => _openEpisode(eps.first);
+      final ep = _primaryEpisode;
+      return ep == null ? null : () => _openEpisode(ep);
     }
     final best = _bestStream;
     return best == null ? null : () => _play(best);
   }
 
   String get _primaryLabel {
-    if (_isSeries) {
-      final eps = _meta!.videos.where((v) => (v.season ?? 0) == _season).toList();
-      return eps.isEmpty ? 'Assistir' : 'Assistir T${eps.first.season ?? 0}E${eps.first.episode ?? 0}';
+    final ep = _isSeries ? _primaryEpisode : null;
+    return ep == null ? 'Assistir' : 'Assistir T${ep.season ?? 0}E${ep.episode ?? 0}';
+  }
+
+  /// Botão direito, toque longo ou segurar OK num episódio. O menu abre em [at],
+  /// ou no cartão dono de [card].
+  Future<void> _episodeMenu(api.Episode ep, BuildContext card, [Offset? at]) async {
+    final history = WatchHistory.instance;
+    bool seen(api.Episode v) => history.isWatched(v.id);
+    final season = _meta!.videos.where((v) => (v.season ?? 0) == (ep.season ?? 0)).toList();
+    // Até aqui, contando as temporadas anteriores. Especiais ficam de fora.
+    final special = (ep.season ?? 0) == 0;
+    final upTo = [
+      for (final v in _meta!.videos.take(_meta!.videos.indexWhere((v) => v.id == ep.id) + 1))
+        if (((v.season ?? 0) == 0) == special) v,
+    ];
+    final all = season.every(seen);
+    final pick = await showOptions<String>(
+      card,
+      at: at,
+      title: 'T${ep.season ?? 0}E${ep.episode ?? 0} · ${ep.title ?? 'Episódio ${ep.episode ?? ''}'}',
+      options: [
+        seen(ep)
+            ? const AppOption('off', 'Desmarcar como visto', icon: Icons.remove_done_rounded)
+            : const AppOption('on', 'Marcar como visto', icon: Icons.check_rounded),
+        if (upTo.length > 1 && !upTo.every(seen))
+          const AppOption('upTo', 'Marcar todos até aqui', icon: Icons.done_all_rounded),
+        if (season.length > 1)
+          all
+              ? const AppOption('seasonOff', 'Desmarcar a temporada', icon: Icons.layers_clear_rounded)
+              : const AppOption('season', 'Marcar a temporada toda', icon: Icons.layers_rounded),
+      ],
+    );
+    if (pick == null || !mounted) return;
+    final ids = switch (pick) {
+      'on' || 'off' => [ep.id],
+      'upTo' => [for (final v in upTo) v.id],
+      _ => [for (final v in season) v.id],
+    };
+    history.setWatched(ids, pick != 'off' && pick != 'seasonOff');
+    setState(() {});
+    final started = _started;
+    if (started == null ||
+        !history.isWatched(started.target.videoId) ||
+        !ids.contains(started.target.videoId)) {
+      return;
     }
-    return 'Assistir';
+    // O que estava em andamento foi marcado: segue para o próximo não visto.
+    try {
+      var next = await findNextEpisode(started.target);
+      while (next != null && history.isWatched(next.target.videoId)) {
+        next = await findNextEpisode(next.target);
+      }
+      history.advance(started, next?.target);
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Sem a lista de episódios: fica como estava.
+    }
   }
 
   Future<void> _openTrailer(String ytId) async {
@@ -568,11 +655,7 @@ class _DetailPageState extends State<DetailPage> {
               meta: meta,
               error: _metaError,
               primaryNode: _primaryNode,
-              primaryLabel: started == null
-                  ? _primaryLabel
-                  : started.target.season != null
-                  ? 'Continuar T${started.target.season}E${started.target.episode ?? 0}'
-                  : 'Continuar',
+              primaryLabel: started == null ? _primaryLabel : started.resumeLabel,
               onPrimary: started != null
                   ? () => _resume(started)
                   : meta == null && !_loadingStreams
@@ -683,6 +766,7 @@ class _DetailPageState extends State<DetailPage> {
             ? _firstNode
             : null,
         onTap: () => _openEpisode(episodes[i]),
+        onMenu: (card, at) => _episodeMenu(episodes[i], card, at),
       ),
     );
     return Column(
@@ -1532,7 +1616,7 @@ class _PrimaryButton extends StatelessWidget {
       style: FilledButton.styleFrom(
         minimumSize: Size(0, Device.isTv ? 48 : 54),
         padding: const EdgeInsets.symmetric(horizontal: 28),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        textStyle: appText(size: 16, weight: FontWeight.w700),
       ),
       onPressed: onPressed,
       icon: busy
@@ -1562,7 +1646,7 @@ class _PillButton extends StatelessWidget {
         foregroundColor: Device.isTv ? null : Colors.white,
         minimumSize: const Size(0, 54),
         padding: const EdgeInsets.symmetric(horizontal: 22),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        textStyle: appText(size: 15, weight: FontWeight.w600),
       ),
       onPressed: onPressed,
       icon: Icon(icon),
@@ -1583,13 +1667,17 @@ class _SidePanel extends StatelessWidget {
   }
 }
 
+/// Abre as opções do episódio, no ponto clicado ou no próprio cartão.
+typedef _EpisodeMenu = void Function(BuildContext card, Offset? at);
+
 class _EpisodeRow extends StatefulWidget {
-  const _EpisodeRow({required this.episode, required this.onTap, this.focusNode});
+  const _EpisodeRow({required this.episode, required this.onTap, required this.onMenu, this.focusNode});
 
   final FocusNode? focusNode;
 
   final api.Episode episode;
   final VoidCallback onTap;
+  final _EpisodeMenu onMenu;
 
   @override
   State<_EpisodeRow> createState() => _EpisodeRowState();
@@ -1605,6 +1693,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
     return Pressable(
       focusNode: widget.focusNode,
       onHighlight: (v) => setState(() => _hover = v),
+      onLongPress: () => widget.onMenu(context, null),
       onTap: widget.onTap,
       child: AnimatedContainer(
         foregroundDecoration: tvRing(_hover, 14),
@@ -1634,6 +1723,7 @@ class _EpisodeRowState extends State<_EpisodeRow> {
                         child: const Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 34),
                       ),
                     ),
+                    WatchedBadge(ep.id),
                   ],
                 ),
               ),

@@ -65,6 +65,7 @@ class _SettingsPageState extends State<SettingsPage> {
   settings.StorageInfo? _storage;
 
   bool _preferPt = VideoPrefs.load().preferPtAudio;
+  bool _skipIntros = VideoPrefs.load().skipIntros;
   bool _probe = sources.getProbeSources();
 
   @override
@@ -157,6 +158,15 @@ class _SettingsPageState extends State<SettingsPage> {
     VideoPrefs.load().copyWith(preferPtAudio: v).save();
   }
 
+  void _setSkipIntros(bool v) {
+    setState(() => _skipIntros = v);
+    VideoPrefs.load().copyWith(skipIntros: v).save();
+  }
+
+  /// Quem ajuda é citado, e a pessoa sabe para onde vai a pergunta.
+  static const _skipAbout =
+      'Botão nas séries que tiverem. Pergunta os tempos do episódio a theintrodb.org e introdb.app';
+
   Future<void> _setProbe(bool v) async {
     setState(() => _probe = v);
     try {
@@ -228,9 +238,9 @@ class _SettingsPageState extends State<SettingsPage> {
     (
       icon: Icons.history_rounded,
       title: '"Continuar assistindo"',
-      subtitle: 'Onde você parou em cada filme e série.',
+      subtitle: 'Onde você parou e os episódios marcados como vistos.',
       question: 'Apagar "Continuar assistindo"?',
-      effect: 'A lista da tela inicial fica vazia e os vídeos voltam a começar do início.',
+      effect: 'A lista da tela inicial fica vazia, os vídeos voltam a começar do início e as marcas de visto somem.',
       action: () async => WatchHistory.instance.clear(),
       done: '"Continuar assistindo" apagado.',
     ),

@@ -10,6 +10,7 @@ import '../util/tv.dart';
 import 'catalog_row_view.dart';
 import 'common.dart';
 import 'tv_shelf.dart';
+import '../util/fonts.dart';
 
 /// Destaque no topo da tela inicial, em tela cheia: fundo grande, logo do
 /// título, ano/duração/gêneros, sinopse e botões. Troca sozinho; embaixo à
@@ -353,7 +354,7 @@ class _Buttons extends StatelessWidget {
           style: FilledButton.styleFrom(
             minimumSize: Size(0, Device.isPhone && !isWide(context) ? 54 : 48),
             padding: const EdgeInsets.symmetric(horizontal: 28),
-            textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            textStyle: appText(size: 16, weight: FontWeight.w700),
           ),
           onPressed: onWatch,
           icon: const Icon(Icons.play_arrow_rounded, size: 26),

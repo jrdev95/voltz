@@ -98,7 +98,6 @@ class _DesktopDetail extends StatelessWidget {
     final release = meta?.releaseInfo ?? preview?.releaseInfo;
     final description = meta?.description ?? preview?.description;
     final started = page._started;
-    final t = started?.target;
     final series = page._isSeries;
     final trailer = meta?.trailerYtId;
     final loading = meta == null && page._metaError == null;
@@ -172,7 +171,7 @@ class _DesktopDetail extends StatelessWidget {
                 style: FilledButton.styleFrom(
                   minimumSize: const Size(0, 46),
                   padding: const EdgeInsets.symmetric(horizontal: 22),
-                  textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  textStyle: appText(size: 15, weight: FontWeight.w700),
                 ),
                 onPressed: started != null
                     ? () => page._resume(started)
@@ -182,13 +181,7 @@ class _DesktopDetail extends StatelessWidget {
                     ? page._primaryAction
                     : page._openDrawer,
                 icon: const Icon(Icons.play_arrow_rounded, size: 24),
-                label: Text(
-                  started == null
-                      ? page._primaryLabel
-                      : t!.season != null
-                      ? 'Continuar T${t.season}E${t.episode ?? 0}'
-                      : 'Continuar',
-                ),
+                label: Text(started == null ? page._primaryLabel : started.resumeLabel),
               ),
               if (started != null && !series && meta != null)
                 _PlainButton(label: 'Outras fontes', onPressed: page._openDrawer),
@@ -215,6 +208,7 @@ class _DesktopDetail extends StatelessWidget {
       episodes: shown,
       started: page._started,
       onOpen: page._openEpisode,
+      onMenu: page._episodeMenu,
       leading: [
         const Text('Episódios', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
         const SizedBox(width: 18),
@@ -533,6 +527,7 @@ class _EpisodeShelf extends StatefulWidget {
     required this.episodes,
     required this.started,
     required this.onOpen,
+    required this.onMenu,
     required this.leading,
     required this.search,
   });
@@ -540,6 +535,7 @@ class _EpisodeShelf extends StatefulWidget {
   final List<api.Episode> episodes;
   final WatchEntry? started;
   final ValueChanged<api.Episode> onOpen;
+  final void Function(api.Episode episode, BuildContext card, Offset? at) onMenu;
   final List<Widget> leading;
   final Widget? search;
 
@@ -628,6 +624,7 @@ class _EpisodeShelfState extends State<_EpisodeShelf> {
                       episode: ep,
                       started: s?.target.videoId == ep.id ? s : null,
                       onTap: () => widget.onOpen(ep),
+                      onMenu: (card, at) => widget.onMenu(ep, card, at),
                     );
                   },
                 ),
@@ -639,11 +636,17 @@ class _EpisodeShelfState extends State<_EpisodeShelf> {
 }
 
 class _EpisodeCard extends StatefulWidget {
-  const _EpisodeCard({required this.episode, required this.started, required this.onTap});
+  const _EpisodeCard({
+    required this.episode,
+    required this.started,
+    required this.onTap,
+    required this.onMenu,
+  });
 
   final api.Episode episode;
   final WatchEntry? started;
   final VoidCallback onTap;
+  final _EpisodeMenu onMenu;
 
   @override
   State<_EpisodeCard> createState() => _EpisodeCardState();
@@ -665,54 +668,59 @@ class _EpisodeCardState extends State<_EpisodeCard> {
   @override
   Widget build(BuildContext context) {
     final ep = widget.episode;
-    return Pressable(
-      onHighlight: (v) => setState(() => _hover = v),
-      onTap: widget.onTap,
-      child: SizedBox(
-        width: _EpisodeShelf._width,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    NetImage(url: ep.thumbnail, icon: Icons.tv_rounded),
-                    AnimatedOpacity(
-                      opacity: _hover ? 1 : 0,
-                      duration: Motion.fast,
-                      child: const ColoredBox(
-                        color: Color(0x73000000),
-                        child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 44),
-                      ),
-                    ),
-                    if (widget.started != null)
-                      Align(
-                        alignment: Alignment.bottomCenter,
-                        child: LinearProgressIndicator(
-                          value: widget.started!.progress,
-                          minHeight: 4,
-                          color: accent,
-                          backgroundColor: Colors.white24,
+    return GestureDetector(
+      onSecondaryTapUp: (d) => widget.onMenu(context, d.globalPosition),
+      child: Pressable(
+        onHighlight: (v) => setState(() => _hover = v),
+        onLongPress: () => widget.onMenu(context, null),
+        onTap: widget.onTap,
+        child: SizedBox(
+          width: _EpisodeShelf._width,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      NetImage(url: ep.thumbnail, icon: Icons.tv_rounded),
+                      AnimatedOpacity(
+                        opacity: _hover ? 1 : 0,
+                        duration: Motion.fast,
+                        child: const ColoredBox(
+                          color: Color(0x73000000),
+                          child: Icon(Icons.play_arrow_rounded, color: Colors.white, size: 44),
                         ),
                       ),
-                  ],
+                      WatchedBadge(ep.id),
+                      if (widget.started != null && !widget.started!.upNext)
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: LinearProgressIndicator(
+                            value: widget.started!.progress,
+                            minHeight: 4,
+                            color: accent,
+                            backgroundColor: Colors.white24,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '${ep.episode ?? '?'}. ${ep.title ?? 'Episódio ${ep.episode ?? ''}'}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.3),
-            ),
-            const SizedBox(height: 2),
-            Text(_subtitle, style: const TextStyle(fontSize: 13, color: Colors.white54)),
-          ],
+              const SizedBox(height: 10),
+              Text(
+                '${ep.episode ?? '?'}. ${ep.title ?? 'Episódio ${ep.episode ?? ''}'}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, height: 1.3),
+              ),
+              const SizedBox(height: 2),
+              Text(_subtitle, style: const TextStyle(fontSize: 13, color: Colors.white54)),
+            ],
+          ),
         ),
       ),
     );
@@ -943,7 +951,7 @@ class _PlainButton extends StatelessWidget {
       foregroundColor: Colors.white,
       minimumSize: const Size(0, 46),
       padding: const EdgeInsets.symmetric(horizontal: 22),
-      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      textStyle: appText(size: 15, weight: FontWeight.w700),
     ),
     onPressed: onPressed,
     child: Text(label),

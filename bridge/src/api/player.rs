@@ -31,6 +31,12 @@ fn sessions() -> &'static Mutex<HashMap<String, Phase>> {
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// A abertura em andamento de cada reprodução, para `stop_stream` cancelar.
+fn opening() -> &'static Mutex<HashMap<String, tokio::task::JoinHandle<()>>> {
+    static O: OnceLock<Mutex<HashMap<String, tokio::task::JoinHandle<()>>>> = OnceLock::new();
+    O.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// O que se mede de cada reprodução para o histórico de fontes.
 struct Metrics {
     started: Instant,
@@ -123,7 +129,7 @@ pub async fn start_stream(
         up.set_playback_active(true);
 
         let key = hash.clone();
-        runtime().spawn(async move {
+        let task = runtime().spawn(async move {
             let phase = match engine().await {
                 Ok(engine) => match tokio::time::timeout(OPEN_TIMEOUT, engine.open(&req)).await {
                     Ok(Ok(opened)) => Phase::Ready(opened),
@@ -180,6 +186,7 @@ pub async fn start_stream(
                 }
             }
         });
+        opening().lock().unwrap().insert(hash.clone(), task);
         Ok(hash)
     })
     .await
@@ -267,11 +274,20 @@ pub async fn stream_status(hash: String) -> anyhow::Result<StreamStatus> {
 pub async fn stop_stream(hash: String) -> anyhow::Result<()> {
     on_runtime(async move {
         let info = InfoHash::parse(&hash)?;
-        let empty = {
+        let (connecting, empty) = {
             let mut map = sessions().lock().unwrap();
-            map.remove(&hash);
-            map.is_empty()
+            let last = map.remove(&hash);
+            (matches!(last, Some(Phase::Connecting)), map.is_empty())
         };
+        // Ainda conectando: cancela e espera parar. Solta, a abertura terminaria
+        // depois e valeria para outro episódio do mesmo torrent.
+        let task = opening().lock().unwrap().remove(&hash);
+        if let Some(task) = task {
+            if connecting {
+                task.abort();
+            }
+            let _ = task.await;
+        }
         // Os pares de agora (antes de fechar) são os mais atuais.
         let final_peers = match engine().await {
             Ok(engine) => engine.best_peers(&info, MAX_PEERS_PER_TORRENT),
@@ -316,6 +332,32 @@ pub async fn stop_stream(hash: String) -> anyhow::Result<()> {
             updater().await?.set_playback_active(false);
         }
         Ok(())
+    })
+    .await
+}
+
+/// Tempo máximo esperando a peça de uma prévia.
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A prévia da barra de tempo mudou de ponto ou sumiu: larga o que ela buscava.
+pub async fn preview_clear() -> anyhow::Result<()> {
+    on_runtime(async move {
+        engine().await?.preview_clear();
+        Ok(())
+    })
+    .await
+}
+
+/// Faltou algum pedaço do vídeo na última prévia? Então o quadro não vale.
+pub async fn preview_missed() -> anyhow::Result<bool> {
+    on_runtime(async move { Ok(engine().await?.preview_missed()) }).await
+}
+
+/// Busca só o pedaço do vídeo que faltou na última prévia. `true` se chegou.
+pub async fn preview_fetch(hash: String) -> anyhow::Result<bool> {
+    on_runtime(async move {
+        let info = InfoHash::parse(&hash)?;
+        Ok(engine().await?.preview_fetch(&info, PREVIEW_TIMEOUT).await)
     })
     .await
 }

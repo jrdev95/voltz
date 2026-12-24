@@ -39,6 +39,8 @@ pub(crate) fn lookahead_for(file_len: u64) -> u64 {
 struct StreamState {
     file_id: usize,
     file_len: u64,
+    // TrackerBoost: quanto pedir à frente da posição (0 = não pede nada).
+    lookahead: u64,
     file_abs_offset: u64,
     position: u64,
     waker: Option<Waker>,
@@ -51,10 +53,15 @@ impl StreamState {
 
     fn queue<'a>(&self, lengths: &'a Lengths) -> impl Iterator<Item = ValidPieceIndex> + use<'a> {
         let start = self.file_abs_offset + self.position;
-        let end = (start + lookahead_for(self.file_len)).min(self.file_abs_offset + self.file_len);
+        let end = (start + self.lookahead).min(self.file_abs_offset + self.file_len);
         let dpl = lengths.default_piece_length();
         let start_id = (start / dpl as u64).try_into().unwrap();
-        let end_id = end.div_ceil(dpl as u64).try_into().unwrap();
+        // Sem nada a pedir, `start` no meio de uma peça não pode pedir a peça.
+        let end_id = if self.lookahead == 0 {
+            start_id
+        } else {
+            end.div_ceil(dpl as u64).try_into().unwrap()
+        };
         (start_id..end_id).filter_map(|i| lengths.validate_piece_index(i))
     }
 }
@@ -145,6 +152,8 @@ pub struct FileStream {
     stream_id: usize,
     file_id: usize,
     position: u64,
+    // TrackerBoost: peça que falta vira erro em vez de espera.
+    no_wait: bool,
 
     // file params
     file_len: u64,
@@ -199,12 +208,15 @@ impl AsyncRead for FileStream {
         // check if we have the piece for real
         let have = poll_try_io!(self.torrent.with_chunk_tracker(|ct| {
             let have = ct.get_have_pieces().as_slice()[current.id.get() as usize];
-            if !have {
+            if !have && !self.no_wait {
                 self.streams
                     .register_waker(self.stream_id, cx.waker().clone());
             }
             have
         }));
+        if !have && self.no_wait {
+            return Poll::Ready(Err(std::io::ErrorKind::WouldBlock.into()));
+        }
         if !have {
             debug!(stream_id = self.stream_id, file_id = self.file_id, piece_id = %current.id, "poll pending, not have");
             return Poll::Pending;
@@ -343,6 +355,19 @@ impl ManagedTorrent {
     }
 
     pub async fn stream(self: Arc<Self>, file_id: usize) -> anyhow::Result<FileStream> {
+        self.stream_with(file_id, None, false).await
+    }
+
+    /// TrackerBoost: leitura para as prévias da barra de tempo.
+    ///
+    /// `lookahead`: bytes pedidos à frente (`None` = o normal da reprodução, 0 =
+    /// nenhum). `no_wait`: peça que falta dá erro `WouldBlock` na hora.
+    pub async fn stream_with(
+        self: Arc<Self>,
+        file_id: usize,
+        lookahead: Option<u64>,
+        no_wait: bool,
+    ) -> anyhow::Result<FileStream> {
         // Streams need live or paused state, so wait out the initial check
         // of existing data instead of failing while it runs.
         self.wait_until_initialized().await?;
@@ -362,6 +387,7 @@ impl ManagedTorrent {
             streams: streams.clone(),
             file_id,
             position: 0,
+            no_wait,
 
             file_len: fd_len,
             file_torrent_abs_offset: fd_offset,
@@ -369,13 +395,16 @@ impl ManagedTorrent {
             torrent: self,
             metadata,
         };
-        s.torrent.maybe_reconnect_needed_peers_for_file(file_id);
+        if lookahead != Some(0) {
+            s.torrent.maybe_reconnect_needed_peers_for_file(file_id);
+        }
         streams.streams.insert(
             s.stream_id,
             StreamState {
                 file_id,
                 position: 0,
                 waker: None,
+                lookahead: lookahead.unwrap_or_else(|| lookahead_for(fd_len)),
                 file_len: fd_len,
                 file_abs_offset: fd_offset,
             },

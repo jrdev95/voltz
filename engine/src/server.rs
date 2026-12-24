@@ -5,11 +5,14 @@
 //!   abertas no navegador não conseguem adivinhar a URL para ler o que você assiste.
 //! - Só lê arquivos de torrents já abertos pelo app. Não adiciona, não apaga, não lista.
 //! - Suporta `Range`, que é o que permite avançar/voltar no player.
+//! - `?preview`: para as prévias da barra de tempo. Só entrega o que já foi
+//!   baixado e não pede nada aos pares; se falta uma peça, anota onde e corta a
+//!   conexão, para o vídeo que está tocando não perder velocidade.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -18,18 +21,36 @@ use librqbit::api::TorrentIdOrHash;
 use librqbit::dht::Id20;
 use librqbit::Session;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 use trackerboost_core::magnet::InfoHash;
+
+/// Onde uma prévia parou por falta de dados.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Miss {
+    pub hash: InfoHash,
+    pub file_idx: usize,
+    pub offset: u64,
+}
+
+/// A primeira falta desde a última limpeza: as seguintes são tentativas do
+/// player de se recuperar, longe do ponto que interessa.
+pub type FirstMiss = Arc<Mutex<Option<Miss>>>;
 
 struct AppState {
     session: Arc<Session>,
     token: String,
+    miss: FirstMiss,
 }
 
-pub fn router(session: Arc<Session>, token: String) -> Router {
+pub fn router(session: Arc<Session>, token: String, miss: FirstMiss) -> Router {
     Router::new()
         .route("/{token}/{hash}/{file_idx}", get(stream).head(stream))
-        .with_state(Arc::new(AppState { session, token }))
+        .with_state(Arc::new(AppState {
+            session,
+            token,
+            miss,
+        }))
 }
 
 /// 16 bytes aleatórios do sistema operacional, em hex.
@@ -111,6 +132,7 @@ fn content_type(name: &str) -> &'static str {
 async fn stream(
     State(st): State<Arc<AppState>>,
     Path((token, hash, file_idx)): Path<(String, String, usize)>,
+    RawQuery(query): RawQuery,
     method: Method,
     headers: HeaderMap,
 ) -> Response {
@@ -138,7 +160,13 @@ async fn stream(
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    let mut file = match handle.clone().stream(file_idx).await {
+    let preview = query.as_deref() == Some("preview");
+    let lookahead = preview.then_some(0);
+    let mut file = match handle
+        .clone()
+        .stream_with(file_idx, lookahead, preview)
+        .await
+    {
         Ok(f) => f,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
     };
@@ -176,6 +204,24 @@ async fn stream(
     }
     if let Err(e) = file.seek(std::io::SeekFrom::Start(start)).await {
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    if preview {
+        let mut sent = start;
+        let chunks = ReaderStream::with_capacity(file.take(count), 64 * 1024).map(move |chunk| {
+            match &chunk {
+                Ok(bytes) => sent += bytes.len() as u64,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    st.miss.lock().unwrap().get_or_insert(Miss {
+                        hash,
+                        file_idx,
+                        offset: sent,
+                    });
+                }
+                Err(_) => {}
+            }
+            chunk
+        });
+        return (status, out, Body::from_stream(chunks)).into_response();
     }
     // O librqbit bloqueia a leitura até as peças chegarem e prioriza as que
     // estão sendo lidas; aqui só repassamos em pedaços de 64 KiB.

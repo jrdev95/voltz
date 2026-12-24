@@ -149,6 +149,7 @@ class _ContinueCardState extends State<_ContinueCard> {
           backdrop: e.target.background,
           logo: e.target.logo,
           target: e.target,
+          upNext: e.upNext,
         ),
       ),
     );
@@ -160,13 +161,14 @@ class _ContinueCardState extends State<_ContinueCard> {
     final t = e.target;
     return [
       if (t.season != null && t.episode != null) 'T${t.season} EP${t.episode}',
-      formatClock(Duration(milliseconds: e.positionMs)),
+      if (!e.upNext) formatClock(Duration(milliseconds: e.positionMs)),
     ].join('  ');
   }
 
-  /// "Faltam 25 min", ou vazio se a duração não é conhecida.
+  /// "Faltam 25 min", "Próximo episódio", ou vazio se a duração não é conhecida.
   String get _left {
     final e = widget.entry;
+    if (e.upNext) return 'Próximo episódio';
     if (e.durationMs <= 0) return '';
     final ms = e.durationMs - e.positionMs;
     return 'Faltam ${_formatLeft(Duration(milliseconds: ms < 0 ? 0 : ms))}';
@@ -177,7 +179,6 @@ class _ContinueCardState extends State<_ContinueCard> {
   Future<void> _menu({BuildContext? anchor, Offset? at}) async {
     final t = widget.entry.target;
     final theme = Theme.of(context);
-    final code = t.season != null && t.episode != null ? ' T${t.season}E${t.episode}' : '';
     final pick = await showOptions<String>(
       anchor ?? context,
       at: at,
@@ -210,7 +211,7 @@ class _ContinueCardState extends State<_ContinueCard> {
         ],
       ),
       options: [
-        AppOption('play', 'Continuar$code', icon: Icons.play_arrow_rounded),
+        AppOption('play', widget.entry.resumeLabel, icon: Icons.play_arrow_rounded),
         const AppOption('details', 'Ver detalhes', icon: Icons.info_outline_rounded),
         const AppOption('remove', 'Remover da lista', icon: Icons.delete_outline_rounded, danger: true),
       ],
@@ -301,15 +302,16 @@ class _ContinueCardState extends State<_ContinueCard> {
                               ),
                             ),
                           ),
-                          Align(
-                            alignment: Alignment.bottomCenter,
-                            child: LinearProgressIndicator(
-                              value: e.progress,
-                              minHeight: 4,
-                              color: accent,
-                              backgroundColor: Colors.white24,
+                          if (!e.upNext)
+                            Align(
+                              alignment: Alignment.bottomCenter,
+                              child: LinearProgressIndicator(
+                                value: e.progress,
+                                minHeight: 4,
+                                color: accent,
+                                backgroundColor: Colors.white24,
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),

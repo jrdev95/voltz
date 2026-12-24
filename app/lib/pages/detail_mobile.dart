@@ -214,8 +214,9 @@ class _MobileDetail extends StatelessWidget {
           itemCount: episodes.length,
           itemBuilder: (context, i) => _MobileEpisode(
             episode: episodes[i],
-            progress: watched?.target.videoId == episodes[i].id ? watched!.progress : null,
+            progress: watched?.target.videoId == episodes[i].id && !watched!.upNext ? watched.progress : null,
             onTap: () => page._openEpisode(episodes[i]),
+            onMenu: (card, at) => page._episodeMenu(episodes[i], card, at),
           ),
         ),
       ),
@@ -237,7 +238,6 @@ class _MobileActions extends StatelessWidget {
       if (e.target.metaId == id) started = e;
     }
     final series = page._isSeries;
-    final t = started?.target;
     final best = series ? null : page._bestStream;
     final busy =
         started == null && (page._meta == null && page._metaError == null || !series && page._loadingStreams);
@@ -247,7 +247,7 @@ class _MobileActions extends StatelessWidget {
         ? null
         : page._primaryAction;
     final label = started != null
-        ? (t!.season != null ? 'Continuar T${t.season}E${t.episode ?? 0}' : 'Continuar')
+        ? started.resumeLabel
         : busy
         ? 'Procurando fontes…'
         : onPressed == null
@@ -285,7 +285,7 @@ class _MobileActions extends StatelessWidget {
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
                         minimumSize: const Size(0, 52),
-                        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        textStyle: appText(size: 15, weight: FontWeight.w700),
                       ),
                       onPressed: busy ? null : onPressed,
                       icon: busy
@@ -305,7 +305,7 @@ class _MobileActions extends StatelessWidget {
                         foregroundColor: Colors.white,
                         minimumSize: const Size(0, 52),
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                        textStyle: appText(size: 15, weight: FontWeight.w600),
                       ),
                       onPressed: page._openSourcesSheet,
                       icon: const Icon(Icons.layers_outlined, size: 20),
@@ -392,13 +392,19 @@ class _ReadMoreState extends State<_ReadMore> {
 }
 
 class _MobileEpisode extends StatelessWidget {
-  const _MobileEpisode({required this.episode, required this.progress, required this.onTap});
+  const _MobileEpisode({
+    required this.episode,
+    required this.progress,
+    required this.onTap,
+    required this.onMenu,
+  });
 
   final api.Episode episode;
 
   /// Quanto já foi visto (`null` = não é o episódio em andamento).
   final double? progress;
   final VoidCallback onTap;
+  final _EpisodeMenu onMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -406,6 +412,7 @@ class _MobileEpisode extends StatelessWidget {
     final ep = episode;
     return InkWell(
       onTap: onTap,
+      onLongPress: () => onMenu(context, null),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Column(
@@ -432,6 +439,7 @@ class _MobileEpisode extends StatelessWidget {
                               backgroundColor: Colors.black54,
                             ),
                           ),
+                        WatchedBadge(ep.id),
                       ],
                     ),
                   ),

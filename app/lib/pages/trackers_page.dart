@@ -381,7 +381,7 @@ class _EditableListState extends State<_EditableList> {
           field: TextField(
             controller: _controller,
             enabled: !widget.busy,
-            style: const TextStyle(fontFamily: 'Consolas'),
+            style: const TextStyle(fontFamily: 'Consolas', fontFamilyFallback: ['monospace']),
             decoration: InputDecoration(
               hintText: widget.hint,
               isDense: true,
@@ -432,7 +432,11 @@ class _EditableListState extends State<_EditableList> {
                               child: SelectableText(
                                 item,
                                 maxLines: 1,
-                                style: const TextStyle(fontFamily: 'Consolas', fontSize: 13),
+                                style: const TextStyle(
+                                  fontFamily: 'Consolas',
+                                  fontFamilyFallback: ['monospace'],
+                                  fontSize: 13,
+                                ),
                               ),
                             ),
                             IconButton(
