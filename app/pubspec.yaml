@@ -4,7 +4,7 @@ publish_to: 'none'
 
 # versão+número: aumente os dois a cada lançamento (o Android só atualiza por
 # cima se o número depois do + for maior).
-version: 1.0.7+8
+version: 1.0.8+9
 
 environment:
   sdk: ^3.14.3
