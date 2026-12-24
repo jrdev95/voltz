@@ -20,6 +20,8 @@ Thumbs.db
 key.properties
 *.jks
 *.keystore
+google-login*.json
+client_secret*.json
 .env
 .env.*
 
