@@ -16,6 +16,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use thiserror::Error;
+use trackerboost_net::dns::DnsError;
 use url::{Host, Url};
 
 /// Política de rede para URLs de addons.
@@ -132,26 +133,16 @@ impl reqwest::dns::Resolve for SafeResolver {
         let policy = self.policy;
         Box::pin(async move {
             let host = name.as_str().to_owned();
-            // TVs e celulares às vezes falham na primeira consulta (Wi-Fi
-            // acordando): tenta de novo antes de desistir.
-            let mut attempt = 0;
-            let all: Vec<SocketAddr> = loop {
-                match tokio::net::lookup_host((host.as_str(), 0)).await {
-                    Ok(found) => break found.collect(),
-                    Err(e) if attempt == 2 => return Err(e.into()),
-                    Err(_) => attempt += 1,
+            let ok = |ip: IpAddr| policy.allow_private || !is_internal(ip);
+            let allowed: Vec<SocketAddr> = match trackerboost_net::dns::lookup(&host, ok).await {
+                Ok(ips) => ips.into_iter().map(|ip| (ip, 0).into()).collect(),
+                Err(DnsError::OnlyRefused) => {
+                    return Err(
+                        format!("{host} só resolve para endereços internos (bloqueado)").into(),
+                    )
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                Err(e) => return Err(e.into()),
             };
-            let allowed: Vec<SocketAddr> = all
-                .into_iter()
-                .filter(|a| policy.allow_private || !is_internal(a.ip()))
-                .collect();
-            if allowed.is_empty() {
-                return Err(
-                    format!("{host} só resolve para endereços internos (bloqueado)").into(),
-                );
-            }
             let addrs: reqwest::dns::Addrs = Box::new(allowed.into_iter());
             Ok(addrs)
         })

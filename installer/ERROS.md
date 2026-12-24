@@ -3,8 +3,8 @@
 | Número | O que é | O que fazer |
 |---|---|---|
 | 100 | Sem conexão com a internet | Conferir o Wi-Fi ou o cabo |
-| 101 | O DNS da rede não encontrou o endereço | Trocar o DNS do aparelho para 1.1.1.1 ou 8.8.8.8 |
-| 102 | O DNS desviou o endereço para dentro da rede | Trocar o DNS |
+| 101 | Nem o DNS da rede nem o Cloudflare e o Google acharam o endereço | Conferir o endereço; tentar em outra rede |
+| 102 | O DNS desviou o endereço para dentro da rede, e o DNS seguro não respondeu | Tentar em outra rede |
 | 103 | O servidor demorou demais | Tentar de novo |
 | 104 | A conexão segura falhou | Conferir data e hora do aparelho |
 | 105 | Outra falha de rede | Tentar mais tarde |

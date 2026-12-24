@@ -16,7 +16,7 @@ use url::Url;
 use crate::model::{
     CatalogResponse, Manifest, Meta, MetaPreview, MetaResponse, Stream, StreamResponse,
 };
-use crate::safety::{check_url, NetPolicy, SafeResolver, SafetyError};
+use crate::safety::{check_url, is_internal, NetPolicy, SafeResolver, SafetyError};
 
 /// Addon oficial de metadados (capas, sinopses, temporadas). Vem instalado.
 pub const CINEMETA_URL: &str = "https://v3-cinemeta.strem.io/manifest.json";
@@ -321,18 +321,18 @@ impl AddonClient {
     }
 }
 
-/// O DNS falhou para `host`: é só ele ou a internet toda? Pergunta ao mesmo
-/// DNS por dois endereços que o app já usa.
+/// O DNS falhou para `host`: é só ele ou a internet toda? Procura do
+/// mesmo jeito dois endereços que o app já usa.
 async fn explain_dns(host: String) -> AddonError {
     for known in ["v3-cinemeta.strem.io", "raw.githubusercontent.com"] {
         if known == host {
             continue;
         }
-        let lookup = tokio::net::lookup_host((known, 443));
-        if let Ok(Ok(mut found)) = tokio::time::timeout(Duration::from_secs(3), lookup).await {
-            if found.next().is_some() {
-                return AddonError::Dns(host);
-            }
+        if trackerboost_net::dns::lookup(known, |ip| !is_internal(ip))
+            .await
+            .is_ok()
+        {
+            return AddonError::Dns(host);
         }
     }
     AddonError::Offline

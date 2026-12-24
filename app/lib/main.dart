@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show HttpOverrides;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemNavigator;
@@ -15,6 +16,7 @@ import 'src/rust/api/trackers.dart' show trackerStatus;
 import 'src/rust/frb_generated.dart';
 import 'util/device.dart';
 import 'util/paced_binding.dart';
+import 'util/safe_dns.dart';
 import 'util/scroll_bench.dart';
 import 'util/tv.dart';
 import 'util/update_schedule.dart';
@@ -37,6 +39,7 @@ Future<void> main(List<String> args) async {
   await Device.init();
   final dir = Device.filesDir;
   if (dir != null) core.setDataDir(path: dir);
+  HttpOverrides.global = SafeDnsOverrides((host) => core.resolveHost(host: host));
   loadFluidity();
   loadUpdateMode();
   // O padrão (100 MB) não segura todas as fileiras, e as capas abririam de novo.

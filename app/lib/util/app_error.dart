@@ -31,16 +31,16 @@ class AppError {
       return e(
         101,
         'Este aparelho não encontrou o endereço ${host == null || host.isEmpty ? 'do servidor' : host}.',
-        'O DNS da rede não conhece ou bloqueia esse endereço. '
-            'Nas configurações de rede do aparelho, troque o DNS para 1.1.1.1 ou 8.8.8.8 e tente de novo.',
+        'O app também procurou no Cloudflare e no Google, fora do DNS da rede. '
+            'Confira se o endereço está certo; o site pode ter saído do ar, ou a rede bloqueia essa consulta.',
       );
     }
     if (has(['só resolve para endereços internos'])) {
       return e(
         102,
         'A rede desviou este endereço.',
-        'O DNS respondeu com um endereço interno, comum em bloqueios. '
-            'Troque o DNS do aparelho para 1.1.1.1 ou 8.8.8.8.',
+        'O DNS respondeu com um endereço interno, comum em bloqueios, e o app não '
+            'conseguiu consultar o Cloudflare nem o Google. Tente em outra rede.',
       );
     }
     if (has(['deve terminar em /manifest.json'])) {

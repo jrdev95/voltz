@@ -7,11 +7,14 @@ description = "Base comum dos clientes HTTPS do Voltz"
 
 [dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-
-# No Android, o verificador de certificados do sistema precisa de preparo via
-# JNI (e quebra na 1ª conexão sem ele). Usamos as raízes da Mozilla.
-[target.'cfg(target_os = "android")'.dependencies]
+# Procura de endereços: o DNS do sistema e a resposta em JSON do DNS seguro.
+tokio = { version = "1", features = ["net", "time", "rt"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# As raízes da Mozilla: no Android, o verificador de certificados do sistema
+# precisa de preparo via JNI (e quebra na 1ª conexão sem ele). E, em todos, para
+# falar com o DNS seguro pelo IP dele.
 webpki-root-certs = "1"
 
 [dev-dependencies]
-webpki-root-certs = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-util"] }

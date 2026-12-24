@@ -26,3 +26,15 @@ pub fn data_dir() -> String {
 pub fn set_data_dir(path: String) {
     crate::state::set_data_dir(path.into());
 }
+
+/// Os IPs de um site, contornando o DNS da rede quando ele falha ou bloqueia.
+/// Vazio se ninguém conhece o nome.
+pub async fn resolve_host(host: String) -> anyhow::Result<Vec<String>> {
+    crate::state::on_runtime(async move {
+        let ips = trackerboost_net::dns::resolve(&host)
+            .await
+            .unwrap_or_default();
+        Ok(ips.iter().map(|ip| ip.to_string()).collect())
+    })
+    .await
+}

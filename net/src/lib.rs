@@ -4,16 +4,20 @@
 //! Android ele só funciona depois de um preparo via JNI (sem isso, a primeira
 //! conexão HTTPS derruba a tarefa), então lá confiamos nas raízes da Mozilla,
 //! embutidas no app.
+//!
+//! Os endereços são procurados por [`dns`], que contorna o DNS da rede quando
+//! ele falha ou bloqueia.
+
+pub mod dns;
 
 /// Use no lugar de `reqwest::Client::builder()`.
 pub fn client_builder() -> reqwest::ClientBuilder {
-    let builder = reqwest::Client::builder();
+    let builder = reqwest::Client::builder().dns_resolver(std::sync::Arc::new(dns::Resolver));
     #[cfg(target_os = "android")]
     let builder = builder.tls_certs_only(mozilla_roots());
     builder
 }
 
-#[cfg(any(target_os = "android", test))]
 fn mozilla_roots() -> impl Iterator<Item = reqwest::Certificate> {
     webpki_root_certs::TLS_SERVER_ROOT_CERTS
         .iter()

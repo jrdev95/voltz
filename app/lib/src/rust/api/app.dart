@@ -19,5 +19,9 @@ String  dataDir() => RustLib.instance.api.crateApiAppDataDir();
 /// `RustLib.init()`, antes de qualquer outra função.
 void  setDataDir({required String path }) => RustLib.instance.api.crateApiAppSetDataDir(path: path);
 
+/// Os IPs de um site, contornando o DNS da rede quando ele falha ou bloqueia.
+/// Vazio se ninguém conhece o nome.
+Future<List<String>>  resolveHost({required String host }) => RustLib.instance.api.crateApiAppResolveHost(host: host);
+
             
             
