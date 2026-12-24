@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/app.dart' as app;
@@ -143,7 +144,8 @@ class WatchEntry {
 }
 
 /// Histórico local do "Continuar assistindo", em `history.json`, e do que já foi
-/// visto até o fim, em `vistos.json`, na pasta de dados do app. Nada sai do computador.
+/// visto até o fim, em `vistos.json`, na pasta de dados do app. Só sai do
+/// aparelho com a conta conectada, para o Google Drive da própria pessoa.
 class WatchHistory extends ChangeNotifier {
   WatchHistory._();
 
@@ -330,6 +332,33 @@ class WatchHistory extends ChangeNotifier {
   void remove(String metaId) {
     final list = _entries ??= _load();
     list.removeWhere((e) => e.target.metaId == metaId);
+    notifyListeners();
+    _save();
+  }
+
+  // ---------- Conta ----------
+
+  /// Por título, como vai para os outros aparelhos.
+  Map<String, Object?> historyForSync() => {for (final e in entries) e.target.metaId: e.toJson()};
+
+  Map<String, int> watchedForSync() => Map.of(_watched ??= _loadWatched());
+
+  /// Troca tudo pelo resultado de juntar este aparelho com os outros.
+  void applySync(Object? history, Object? watched) {
+    if (history is! Map || watched is! Map) return;
+    final list = [for (final raw in history.values) ?WatchEntry.fromJson(raw)]
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final marks = {
+      for (final e in watched.entries)
+        if (e.key is String && e.value is num) e.key as String: (e.value as num).toInt(),
+    };
+    String line(WatchEntry e) => '${e.target.videoId}|${e.positionMs}|${e.updatedAt}|${e.upNext}';
+    if (listEquals(list.map(line).toList(), entries.map(line).toList()) &&
+        mapEquals(marks, watchedForSync())) {
+      return;
+    }
+    _entries = list;
+    _watched = marks;
     notifyListeners();
     _save();
   }

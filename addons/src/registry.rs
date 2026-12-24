@@ -145,6 +145,21 @@ impl Registry {
         Ok(true)
     }
 
+    /// Põe os addons na ordem de `ids`. Os que não estão nela ficam no fim, na
+    /// ordem em que estavam.
+    pub async fn reorder(&mut self, ids: &[String]) -> io::Result<()> {
+        let place = |a: &Addon| {
+            ids.iter()
+                .position(|id| *id == a.manifest.id)
+                .unwrap_or(usize::MAX)
+        };
+        if self.addons.is_sorted_by_key(place) {
+            return Ok(());
+        }
+        self.addons.sort_by_key(place);
+        self.save().await
+    }
+
     /// Remove pelo `id` do manifesto. Devolve `false` se não estava instalado.
     pub async fn remove(&mut self, id: &str) -> io::Result<bool> {
         let before = self.addons.len();

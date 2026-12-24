@@ -36,6 +36,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Entre no GitHub primeiro: gh auth login' }
 if (-not (Test-Path 'app\android\key.properties')) {
     throw 'Falta a chave de assinatura: rode installer\criar-chave.ps1. Sem ela, os aparelhos recusam a atualização.'
 }
+if (-not (Test-Path 'google-login.json')) {
+    throw 'Falta google-login.json na pasta do projeto: sem ele, a versão sairia sem o login com o Google. Baixe no Google Cloud (ver installer\LEIA-ME.md).'
+}
 if (-not $SemLinux) {
     if (-not (Get-Command wsl -ErrorAction SilentlyContinue)) { throw 'Falta o WSL para compilar o Linux. Para publicar sem ele: -SemLinux' }
     & wsl -d $Ubuntu --cd $root -- bash installer/build-linux.sh --conferir

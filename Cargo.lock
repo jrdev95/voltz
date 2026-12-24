@@ -2641,6 +2641,7 @@ dependencies = [
  "trackerboost-net",
  "trackerboost-probe",
  "trackerboost-updater",
+ "url",
 ]
 
 [[package]]

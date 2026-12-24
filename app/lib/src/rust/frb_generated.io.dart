@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/account.dart';
 import 'api/addons.dart';
 import 'api/app.dart';
 import 'api/catalog.dart';
@@ -33,6 +34,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
                   @protected AnyhowException dco_decode_AnyhowException(dynamic raw);
 
 @protected String dco_decode_String(dynamic raw);
+
+@protected AccountState dco_decode_account_state(dynamic raw);
 
 @protected AddonInfo dco_decode_addon_info(dynamic raw);
 
@@ -94,6 +97,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected List<StreamItem> dco_decode_list_stream_item(dynamic raw);
 
+@protected LoginCode dco_decode_login_code(dynamic raw);
+
 @protected MetaDetail dco_decode_meta_detail(dynamic raw);
 
 @protected MetaItem dco_decode_meta_item(dynamic raw);
@@ -128,6 +133,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected StreamStatus dco_decode_stream_status(dynamic raw);
 
+@protected SyncOutcome dco_decode_sync_outcome(dynamic raw);
+
 @protected TrackerStatus dco_decode_tracker_status(dynamic raw);
 
 @protected int dco_decode_u_16(dynamic raw);
@@ -143,6 +150,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 @protected AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
 
 @protected String sse_decode_String(SseDeserializer deserializer);
+
+@protected AccountState sse_decode_account_state(SseDeserializer deserializer);
 
 @protected AddonInfo sse_decode_addon_info(SseDeserializer deserializer);
 
@@ -204,6 +213,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected List<StreamItem> sse_decode_list_stream_item(SseDeserializer deserializer);
 
+@protected LoginCode sse_decode_login_code(SseDeserializer deserializer);
+
 @protected MetaDetail sse_decode_meta_detail(SseDeserializer deserializer);
 
 @protected MetaItem sse_decode_meta_item(SseDeserializer deserializer);
@@ -238,6 +249,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected StreamStatus sse_decode_stream_status(SseDeserializer deserializer);
 
+@protected SyncOutcome sse_decode_sync_outcome(SseDeserializer deserializer);
+
 @protected TrackerStatus sse_decode_tracker_status(SseDeserializer deserializer);
 
 @protected int sse_decode_u_16(SseDeserializer deserializer);
@@ -253,6 +266,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 @protected void sse_encode_AnyhowException(AnyhowException self, SseSerializer serializer);
 
 @protected void sse_encode_String(String self, SseSerializer serializer);
+
+@protected void sse_encode_account_state(AccountState self, SseSerializer serializer);
 
 @protected void sse_encode_addon_info(AddonInfo self, SseSerializer serializer);
 
@@ -314,6 +329,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected void sse_encode_list_stream_item(List<StreamItem> self, SseSerializer serializer);
 
+@protected void sse_encode_login_code(LoginCode self, SseSerializer serializer);
+
 @protected void sse_encode_meta_detail(MetaDetail self, SseSerializer serializer);
 
 @protected void sse_encode_meta_item(MetaItem self, SseSerializer serializer);
@@ -347,6 +364,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 @protected void sse_encode_stream_item(StreamItem self, SseSerializer serializer);
 
 @protected void sse_encode_stream_status(StreamStatus self, SseSerializer serializer);
+
+@protected void sse_encode_sync_outcome(SyncOutcome self, SseSerializer serializer);
 
 @protected void sse_encode_tracker_status(TrackerStatus self, SseSerializer serializer);
 

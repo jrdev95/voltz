@@ -32,6 +32,36 @@ class _MobileSettings extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 24),
               child: FailureCard(title: 'Não foi salvo', error: page._error!),
             ),
+          if (page._account.available)
+            SettingGroup(
+              title: 'Conta',
+              note: page._account.signedIn
+                  ? 'Este aparelho acompanha os outros com a mesma conta do Google.'
+                  : 'Fica num arquivo do VoltzCine no seu Google Drive.',
+              children: page._account.signedIn
+                  ? [
+                      SettingRow(
+                        icon: Icons.sync_rounded,
+                        title: 'Sincronizar agora',
+                        subtitle: page._syncStatus,
+                        busy: page._account.syncing,
+                        onTap: page._account.sync,
+                      ),
+                      SettingRow(
+                        icon: Icons.logout_rounded,
+                        title: 'Sair deste aparelho',
+                        onTap: page._signOut,
+                      ),
+                    ]
+                  : [
+                      SettingRow(
+                        icon: Icons.account_circle_outlined,
+                        title: 'Entrar com o Google',
+                        subtitle: _SettingsPageState._accountAbout,
+                        onTap: page._signIn,
+                      ),
+                    ],
+            ),
           SettingGroup(
             title: 'Reprodução',
             note: Device.isPhone ? 'No vídeo, dois toques nos lados pulam 10 s, e no meio pausam.' : null,
@@ -132,7 +162,7 @@ class _MobileSettings extends StatelessWidget {
           ),
           SettingGroup(
             title: 'Apagar dados',
-            note: 'Tudo isto fica só neste aparelho.',
+            note: page._dataAbout('neste aparelho'),
             children: [
               for (final d in page._dataItems)
                 SettingRow(icon: d.icon, title: d.title, subtitle: d.subtitle, onTap: () => page._clear(d)),

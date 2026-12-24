@@ -94,3 +94,13 @@ bash installer/build-linux.sh
 
 Saem dois arquivos em `dist`: o `.deb`, para o Ubuntu 24.04 ou mais novo, e o
 `.tar.gz`, para as outras distribuições (as instruções vão dentro dele).
+
+## Login com o Google
+
+O app lê a credencial de `google-login.json`, na pasta do projeto, ao compilar.
+Ela não vai para o git. Sem ela, o app compila, mas não mostra o login, e o
+`publicar.ps1` não publica.
+
+Para gerar outra: Google Cloud, projeto VoltzCine, **Google Auth Platform >
+Clients**, tipo **TVs and Limited Input devices**, e baixar o JSON na hora de
+criar. Trocar a credencial desconecta todo mundo: cada um entra de novo.

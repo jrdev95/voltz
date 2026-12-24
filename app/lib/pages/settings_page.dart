@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../player/account_sync.dart';
 import '../player/video_prefs.dart';
 import '../player/watch_history.dart';
 import '../src/rust/api/app.dart' as core;
 import '../src/rust/api/settings.dart' as settings;
 import '../src/rust/api/sources.dart' as sources;
 import '../src/rust/api/update.dart';
+import '../util/app_error.dart';
 import '../util/device.dart';
 import '../util/paced_binding.dart';
 import '../util/update_schedule.dart';
@@ -17,6 +19,7 @@ import '../widgets/desk_rows.dart';
 import '../widgets/focus_tile.dart';
 import '../widgets/panel.dart';
 import '../widgets/setting_rows.dart';
+import 'account_page.dart';
 import 'dashboard_page.dart';
 import 'trackers_page.dart';
 import '../widgets/tv_nav.dart';
@@ -72,15 +75,60 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _loadStorage();
+    _account.addListener(_onAccount);
   }
 
   @override
   void dispose() {
+    _account.removeListener(_onAccount);
     for (final c in [_upload, _download, _port, _cacheDir]) {
       c.dispose();
     }
     super.dispose();
   }
+
+  final _account = AccountSync.instance;
+
+  /// Sincronizou: as preferências podem ter vindo de outro aparelho.
+  void _onAccount() {
+    if (!mounted) return;
+    final prefs = VideoPrefs.load();
+    setState(() {
+      _preferPt = prefs.preferPtAudio;
+      _skipIntros = prefs.skipIntros;
+    });
+  }
+
+  static const _accountAbout =
+      'Leva o Continuar assistindo, os addons e os trackers de um aparelho para o outro.';
+
+  String get _syncStatus {
+    if (_account.syncing) return 'Sincronizando…';
+    final failure = _account.error;
+    if (failure != null) return AppError.from(failure).line;
+    final last = _account.lastSync;
+    if (last == null) return 'Ainda não sincronizou';
+    final ago = DateTime.now().difference(last);
+    if (ago.inMinutes < 1) return 'Última vez agora há pouco';
+    if (ago.inHours < 1) return 'Última vez há ${ago.inMinutes} min';
+    if (ago.inDays < 1) return 'Última vez há ${ago.inHours} h';
+    return 'Última vez há ${ago.inDays} ${ago.inDays == 1 ? 'dia' : 'dias'}';
+  }
+
+  void _signIn() => showAccountLogin(context);
+
+  void _signOut() => _confirmAndRun(
+    'Sair da conta neste aparelho?',
+    'O que já está aqui continua, mas para de acompanhar os outros. Eles seguem conectados.',
+    _account.logout,
+    'Conta desconectada deste aparelho.',
+    confirm: 'Sair',
+  );
+
+  /// Com conta, o histórico deixa de ser só deste aparelho.
+  String _dataAbout(String here) => _account.signedIn
+      ? 'Apagar o Continuar assistindo vale para todos os aparelhos da conta. O resto fica só $here.'
+      : 'Tudo isto fica só $here.';
 
   Future<void> _loadStorage() async {
     try {
@@ -211,7 +259,13 @@ class _SettingsPageState extends State<SettingsPage> {
     _peers = s.peerLimit.toDouble();
   }
 
-  Future<void> _confirmAndRun(String title, String body, Future<void> Function() action, String done) async {
+  Future<void> _confirmAndRun(
+    String title,
+    String body,
+    Future<void> Function() action,
+    String done, {
+    String confirm = 'Apagar',
+  }) async {
     final ok = await showPanel<bool>(
       context: context,
       builder: (context) => AppPanel(
@@ -219,7 +273,7 @@ class _SettingsPageState extends State<SettingsPage> {
         content: Text(body),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Apagar')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(confirm)),
         ],
       ),
     );
@@ -228,7 +282,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await action();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
     } catch (e) {
-      if (mounted) showFailureToast(context, 'Falha ao apagar', e);
+      if (mounted) showFailureToast(context, 'Falha ao ${confirm.toLowerCase()}', e);
     }
   }
 

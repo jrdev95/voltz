@@ -140,6 +140,9 @@ class VideoPrefs {
     }
   }
 
+  /// Avisado a cada mudança guardada (a conta leva para os outros aparelhos).
+  static VoidCallback? onSaved;
+
   Future<void> save() async {
     try {
       final f = _file;
@@ -147,6 +150,7 @@ class VideoPrefs {
       final tmp = File('${f.path}.tmp');
       await tmp.writeAsString(jsonEncode(toJson()));
       await tmp.rename(f.path);
+      onSaved?.call();
     } catch (_) {
       // Preferência de exibição: se não gravar, vale só para esta sessão.
     }

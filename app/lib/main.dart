@@ -6,11 +6,13 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'pages/account_page.dart';
 import 'pages/addons_page.dart';
 import 'pages/dashboard_page.dart';
 import 'pages/home_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/trackers_page.dart';
+import 'player/account_sync.dart';
 import 'src/rust/api/app.dart' as core;
 import 'src/rust/api/trackers.dart' show trackerStatus;
 import 'src/rust/frb_generated.dart';
@@ -52,6 +54,7 @@ Future<void> main(List<String> args) async {
     // A primeira chamada liga a renovação automática da lista de trackers. Sem
     // isso, um app recém-instalado não teria lista para medir as fontes.
     trackerStatus().then((_) {}, onError: (_) {});
+    AccountSync.instance.start();
   }
   runApp(bench?.empty ?? false ? const BenchList() : const VoltzApp());
 }
@@ -341,13 +344,28 @@ class _AppShellState extends State<AppShell> {
   void initState() {
     super.initState();
     _updates = AppUpdateWatcher(context);
+    AccountSync.instance.addonsRevision.addListener(_onAddonsSynced);
+    // Depois da animação de abertura, e antes do aviso de versão nova.
+    _invite = Timer(const Duration(milliseconds: 2400), () {
+      if (!mounted || !AccountSync.instance.shouldInvite) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      showAccountLogin(context, invite: true);
+    });
   }
 
   late final AppUpdateWatcher _updates;
+  late final Timer _invite;
+
+  /// Outro aparelho mudou os addons: a tela inicial e a de addons recomeçam.
+  void _onAddonsSynced() {
+    if (mounted) setState(() => _home = GlobalKey());
+  }
 
   @override
   void dispose() {
     _updates.dispose();
+    _invite.cancel();
+    AccountSync.instance.addonsRevision.removeListener(_onAddonsSynced);
     _search.dispose();
     _homeScrolled.dispose();
     _tvScrolled.dispose();
@@ -479,10 +497,14 @@ class _AppShellState extends State<AppShell> {
           showTopBar: compact || Device.isPhone && !desktop,
         ),
       AddonsPage(
-        onChanged: () => setState(() {
-          _home = GlobalKey();
-          _search.clear();
-        }),
+        key: ValueKey('addons ${AccountSync.instance.addonsRevision.value}'),
+        onChanged: () {
+          AccountSync.instance.changed();
+          setState(() {
+            _home = GlobalKey();
+            _search.clear();
+          });
+        },
       ),
       const TrackerStatusPage(),
       DashboardPage(key: ValueKey(_dashboardRevision)),

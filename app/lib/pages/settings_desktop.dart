@@ -10,7 +10,8 @@ class _DesktopSettings extends StatelessWidget {
 
   final _SettingsPageState page;
 
-  static const _sections = [
+  List<String> get _sections => [
+    if (page._account.available) 'Conta',
     'Reprodução',
     'Rede',
     'Trackers',
@@ -70,10 +71,11 @@ class _DesktopSettings extends StatelessWidget {
 
   Widget _pane(BuildContext context, String open) {
     final (about, rows) = switch (open) {
+      'Conta' => (_SettingsPageState._accountAbout, _account()),
       'Rede' => ('Os limites de velocidade valem na hora, até com vídeo tocando.', _network(context)),
       'Armazenamento' => ('O que é baixado de um vídeo é apagado quando você sai dele.', _storage(context)),
       'Privacidade' => (
-        'Tudo isto fica só ${Device.isAndroid ? 'neste aparelho' : 'neste computador'}.',
+        page._dataAbout(Device.isAndroid ? 'neste aparelho' : 'neste computador'),
         _privacy(),
       ),
       'Sobre' => ('Versão, atualizações e desempenho.', _about(context)),
@@ -91,6 +93,30 @@ class _DesktopSettings extends StatelessWidget {
       ],
     );
   }
+
+  List<Widget> _account() => page._account.signedIn
+      ? [
+          DeskRow(
+            title: 'Conta conectada',
+            about: page._syncStatus,
+            control: DeskValueButton(
+              label: 'Sincronizar agora',
+              onPressed: page._account.syncing ? null : page._account.sync,
+            ),
+          ),
+          DeskRow(
+            title: 'Sair',
+            about: 'Só neste aparelho. Os outros continuam conectados.',
+            control: DeskValueButton(label: 'Sair', onPressed: page._signOut),
+          ),
+        ]
+      : [
+          DeskRow(
+            title: 'Entrar com o Google',
+            about: 'Fica num arquivo do VoltzCine no seu Google Drive. O app não vê os seus outros arquivos.',
+            control: DeskValueButton(label: 'Entrar', onPressed: page._signIn),
+          ),
+        ];
 
   List<Widget> _playback() => [
     DeskRow(

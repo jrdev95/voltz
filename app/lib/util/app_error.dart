@@ -4,7 +4,7 @@
 ///
 /// Números: 1xx rede · 2xx link do addon · 3xx resposta do addon ·
 /// 4xx/5xx o próprio código HTTP do servidor · 7xx vídeo e armazenamento ·
-/// 8xx valor recusado · 999 não identificado. Lista em installer/ERROS.md.
+/// 8xx valor recusado · 90x atualização · 91x conta · 999 não identificado. Lista em installer/ERROS.md.
 class AppError {
   const AppError(this.code, this.message, {this.hint, this.detail = ''});
 
@@ -22,6 +22,31 @@ class AppError {
     bool has(List<String> parts) => parts.any(low.contains);
     AppError e(int code, String message, [String? hint]) => AppError(code, message, hint: hint, detail: raw);
 
+    if (has(['conta:'])) {
+      if (has(['código venceu'])) {
+        return e(911, 'O código venceu.', 'Tente de novo e digite o código novo no Google.');
+      }
+      if (has(['acesso foi recusado'])) {
+        return e(912, 'O acesso não foi liberado no Google.', 'Se foi sem querer, tente de novo.');
+      }
+      if (has(['faltou liberar'])) {
+        return e(912, 'Faltou liberar o Google Drive.', 'Tente de novo e deixe essa permissão marcada.');
+      }
+      if (has(['foi encerrado'])) {
+        return e(
+          913,
+          'A conta foi desconectada.',
+          'Entre com o Google de novo. Nada foi apagado deste aparelho.',
+        );
+      }
+      if (has(['versão mais nova'])) {
+        return e(914, 'Outro aparelho usa uma versão mais nova do app.', 'Atualize este para sincronizar.');
+      }
+      if (has(['outro aparelho está'])) {
+        return e(915, 'Outro aparelho está sincronizando.', 'O app tenta de novo sozinho.');
+      }
+      return e(916, 'O Google não aceitou o pedido.', 'Tente de novo mais tarde.');
+    }
     if (has(['sem conexão com a internet'])) {
       return e(100, 'Sem conexão com a internet.', 'Confira o Wi-Fi ou o cabo deste aparelho.');
     }

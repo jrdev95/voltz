@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart' show Media, NativePlayer, Player;
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../player/account_sync.dart';
 import '../player/frame_preview.dart';
 import '../player/language_pref.dart';
 import '../player/tv_video.dart';
@@ -500,6 +501,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final hash = _hash;
     // Para o torrent e apaga o que foi baixado (sem esperar a tela fechar).
     if (hash != null) _stop(hash).ignore();
+    AccountSync.instance.soon();
     super.dispose();
   }
 

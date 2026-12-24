@@ -20,6 +20,7 @@ trackerboost-net = { path = "../net" }
 # Atualização do app: baixa do GitHub e confere o arquivo.
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 sha2 = "0.10"
+url = "2.5"
 serde = { version = "1", features = ["derive"] }
 # join_all: consulta vários catálogos em paralelo.
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

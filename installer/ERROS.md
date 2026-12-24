@@ -21,4 +21,10 @@
 | 901 | Atualização assinada com outra chave | Desinstalar o app e instalar a versão nova |
 | 902 | O arquivo da atualização não passou na conferência | Tentar de novo |
 | 903 | O aparelho não deixou instalar | Permitir instalar apps pelo VoltzCine |
+| 911 | O código do login venceu | Tentar de novo |
+| 912 | O acesso não foi liberado no Google | Tentar de novo e deixar a permissão marcada |
+| 913 | O acesso foi tirado no Google, ou venceu | Entrar de novo em Ajustes > Conta |
+| 914 | Outro aparelho usa versão mais nova do app | Atualizar este aparelho |
+| 915 | Dois aparelhos sincronizando ao mesmo tempo | O app tenta de novo sozinho |
+| 916 | O Google recusou o pedido | Tentar mais tarde; ver o texto em "Detalhes" |
 | 999 | Não identificado | Abrir "Detalhes" e anotar o texto |

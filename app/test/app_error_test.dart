@@ -18,6 +18,9 @@ void main() {
   test('mensagens do core', () {
     int code(String s) => AppError.from('AnyhowException($s)').code;
     expect(code('sem conexão com a internet'), 100);
+    expect(code('conta: o código venceu'), 911);
+    expect(code('conta: o acesso ao Google foi encerrado'), 913);
+    expect(code('conta: o Google Drive respondeu HTTP 403 (accessNotConfigured)'), 916);
     expect(code('DNS não encontrou x.com'), 101);
     expect(code('x.com só resolve para endereços internos (bloqueado)'), 102);
     expect(code('o addon demorou demais para responder'), 103);

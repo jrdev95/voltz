@@ -7,7 +7,8 @@ class _TvSettings extends StatelessWidget {
 
   final _SettingsPageState page;
 
-  static const _sections = [
+  List<(String, IconData)> get _sections => [
+    if (page._account.available) ('Conta', Icons.account_circle_outlined),
     ('Reprodução', Icons.play_circle_outline_rounded),
     ('Rede', Icons.wifi_rounded),
     ('Trackers', Icons.hub_outlined),
@@ -74,9 +75,10 @@ class _TvSettings extends StatelessWidget {
 
   Widget _pane(BuildContext context, String open) {
     final (about, rows) = switch (open) {
+      'Conta' => (_SettingsPageState._accountAbout, _account()),
       'Rede' => ('Os limites de velocidade valem na hora, até com vídeo tocando.', _network(context)),
       'Armazenamento' => ('O que é baixado de um vídeo é apagado quando você sai dele.', _storage()),
-      'Privacidade' => ('Tudo isto fica só neste aparelho.', _privacy()),
+      'Privacidade' => (page._dataAbout('neste aparelho'), _privacy()),
       'Sobre' => ('Versão, atualizações e desempenho.', _about(context)),
       _ => ('Como o VoltzCine escolhe e começa os vídeos.', _playback()),
     };
@@ -90,6 +92,24 @@ class _TvSettings extends StatelessWidget {
       ],
     );
   }
+
+  List<Widget> _account() => page._account.signedIn
+      ? [
+          TvRow(
+            title: 'Sincronizar agora',
+            about: page._syncStatus,
+            onTap: page._account.syncing ? null : page._account.sync,
+          ),
+          TvRow(title: 'Sair deste aparelho', about: 'Os outros continuam conectados.', onTap: page._signOut),
+        ]
+      : [
+          TvRow(
+            title: 'Entrar com o Google',
+            about: 'Fica num arquivo do VoltzCine no seu Google Drive.',
+            value: 'Entrar',
+            onTap: page._signIn,
+          ),
+        ];
 
   List<Widget> _playback() => [
     TvRow(
