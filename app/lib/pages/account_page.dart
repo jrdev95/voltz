@@ -8,14 +8,18 @@ import '../player/account_sync.dart';
 import '../src/rust/api/account.dart' show LoginCode;
 import '../util/app_error.dart';
 import '../util/device.dart';
+import '../util/fonts.dart';
 import '../widgets/common.dart';
 import '../widgets/side_nav.dart' show accent;
 import '../widgets/voltz_mark.dart';
+import '../widgets/voltz_word.dart';
 
 /// Tela de entrar com o Google. [invite]: o convite da primeira abertura, que
 /// explica para que serve e pode ser pulado. Sem ele, já pede o código.
 Future<void> showAccountLogin(BuildContext context, {bool invite = false}) => Navigator.of(context).push(
   PageRouteBuilder<void>(
+    // No convite, o Início aparece por trás.
+    opaque: !invite,
     transitionDuration: Motion.medium,
     reverseTransitionDuration: Motion.medium,
     pageBuilder: (_, _, _) => _AccountLoginPage(invite: invite),
@@ -98,7 +102,8 @@ class _AccountLoginPageState extends State<_AccountLoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final page = Scaffold(
+      backgroundColor: widget.invite ? Colors.transparent : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -110,13 +115,33 @@ class _AccountLoginPageState extends State<_AccountLoginPage> {
                 child: Column(
                   key: ValueKey(_stage),
                   mainAxisSize: MainAxisSize.min,
-                  children: [const VoltzMark(size: 72), const SizedBox(height: 28), ..._content(context)],
+                  children: [
+                    if (_stage == _Stage.invite)
+                      VoltzWordmark(width: Device.isTv ? 240 : 190)
+                    else
+                      const VoltzMark(size: 72),
+                    SizedBox(height: _stage == _Stage.invite ? 36 : 28),
+                    ..._content(context),
+                  ],
                 ),
               ),
             ),
           ),
         ),
       ),
+    );
+    if (!widget.invite) return page;
+    // Escurece o bastante para o texto se ler sobre qualquer capa.
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xCC141414), Color(0xE6141414), Color(0xFA141414)],
+          stops: [0, 0.45, 1],
+        ),
+      ),
+      child: page,
     );
   }
 
@@ -128,9 +153,9 @@ class _AccountLoginPageState extends State<_AccountLoginPage> {
         'para o computador, o celular e a TV.',
       ),
       const SizedBox(height: 28),
-      _main('Entrar com o Google', _login),
-      const SizedBox(height: 8),
-      _other('Agora não', _close),
+      _GoogleButton(onTap: _login),
+      const SizedBox(height: 10),
+      _other('Continuar como convidado', _close),
       const SizedBox(height: 24),
       _small(
         'Fica num arquivo do VoltzCine no seu Google Drive. O app não vê os seus outros arquivos. '
@@ -209,7 +234,7 @@ class _AccountLoginPageState extends State<_AccountLoginPage> {
       textAlign: TextAlign.center,
       style: TextStyle(
         color: Colors.white,
-        fontSize: Device.isTv ? 32 : 26,
+        fontSize: Device.isTv ? 34 : 28,
         height: 1.2,
         fontWeight: FontWeight.w800,
       ),
@@ -235,6 +260,47 @@ class _AccountLoginPageState extends State<_AccountLoginPage> {
 
   Widget _other(String label, VoidCallback onTap, {bool autofocus = false}) =>
       TextButton(autofocus: autofocus, onPressed: onTap, child: Text(label));
+}
+
+/// O botão do Google segue as regras dele: fundo branco, letra escura e o "G"
+/// oficial, que não pode mudar de cor. Por isso, na TV, só o anel mostra o foco.
+class _GoogleButton extends StatelessWidget {
+  const _GoogleButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: Device.isTv ? 380 : double.infinity,
+      height: 52,
+      child: FilledButton(
+        autofocus: true,
+        onPressed: onTap,
+        style: ButtonStyle(
+          backgroundColor: const WidgetStatePropertyAll(Colors.white),
+          foregroundColor: const WidgetStatePropertyAll(Color(0xFF1F1F1F)),
+          // O "G" oficial vem com fundo branco: escurecer o botão mostraria o quadrado.
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          textStyle: WidgetStatePropertyAll(appText(size: 16, weight: FontWeight.w600)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 10,
+          children: [
+            Image.asset(
+              'assets/google/g.png',
+              height: 22,
+              filterQuality: FilterQuality.medium,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            ),
+            const Text('Entrar com o Google'),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// O código, grande e fácil de ler de longe.

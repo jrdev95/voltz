@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/addons.dart' as api;
 import '../util/device.dart';
+import '../util/look.dart';
 import '../widgets/common.dart';
 import '../widgets/desk_rows.dart';
 import '../widgets/focus_tile.dart';

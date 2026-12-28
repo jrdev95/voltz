@@ -268,6 +268,21 @@ class _DesktopSettings extends StatelessWidget {
   ];
 
   List<Widget> _about(BuildContext context) => [
+    if (Device.isPhone)
+      DeskRow(
+        title: 'Visual',
+        about: 'Cores, letras e cantos do app.',
+        control: PopupMenuButton<AppLook>(
+          tooltip: '',
+          position: PopupMenuPosition.under,
+          initialValue: appLook.value,
+          onSelected: setLook,
+          itemBuilder: (_) => [
+            for (final l in AppLook.values) PopupMenuItem(value: l, height: 40, child: Text(l.label)),
+          ],
+          child: DeskValueBox(label: Look.of(context).kind.label, icon: Icons.expand_more_rounded),
+        ),
+      ),
     DeskRow(
       title: 'VoltzCine ${core.appVersion()}',
       about: 'Procura agora se há uma versão mais nova.',

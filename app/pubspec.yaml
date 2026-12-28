@@ -36,3 +36,38 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/liquid_glass.frag
+  assets:
+    - assets/google/
+    # A licença das letras (OFL) pede que o texto dela vá junto com o app.
+    - assets/fonts/OFL-RobotoFlex.txt
+    - assets/fonts/OFL-Doto.txt
+    - assets/fonts/OFL-Figtree.txt
+    - assets/fonts/OFL-Geist.txt
+  # Só usadas pelos visuais Material, HyperOS e Nothing (ver lib/util/look.dart).
+  fonts:
+    - family: RobotoFlexWide
+      fonts:
+        - asset: assets/fonts/RobotoFlexWide-Black.ttf
+          weight: 900
+    - family: Doto
+      fonts:
+        - asset: assets/fonts/Doto-Black.ttf
+          weight: 900
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/Figtree-400.ttf
+        - asset: assets/fonts/Figtree-600.ttf
+          weight: 600
+        - asset: assets/fonts/Figtree-700.ttf
+          weight: 700
+        - asset: assets/fonts/Figtree-800.ttf
+          weight: 800
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist-400.ttf
+        - asset: assets/fonts/Geist-600.ttf
+          weight: 600
+        - asset: assets/fonts/Geist-700.ttf
+          weight: 700

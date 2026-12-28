@@ -234,21 +234,24 @@ abstract final class VoltzShape {
 }
 
 class VoltzMark extends StatelessWidget {
-  const VoltzMark({super.key, required this.size});
+  const VoltzMark({super.key, required this.size, this.color = accent});
 
   final double size;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       label: 'VoltzCine',
-      child: CustomPaint(size: Size.square(size), painter: const _MarkPainter()),
+      child: CustomPaint(size: Size.square(size), painter: _MarkPainter(color)),
     );
   }
 }
 
 class _MarkPainter extends CustomPainter {
-  const _MarkPainter();
+  const _MarkPainter(this.color);
+
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -256,9 +259,9 @@ class _MarkPainter extends CustomPainter {
     const area = Rect.fromLTWH(20, 20, 68, 68);
     canvas.scale(size.width / area.width);
     canvas.translate(-area.left, -area.top);
-    canvas.drawPath(size.width <= 40 ? VoltzShape.small : VoltzShape.mark, Paint()..color = accent);
+    canvas.drawPath(size.width <= 40 ? VoltzShape.small : VoltzShape.mark, Paint()..color = color);
   }
 
   @override
-  bool shouldRepaint(_MarkPainter old) => false;
+  bool shouldRepaint(_MarkPainter old) => old.color != color;
 }

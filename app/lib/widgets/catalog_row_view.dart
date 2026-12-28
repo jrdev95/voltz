@@ -6,6 +6,7 @@ import '../pages/detail_page.dart';
 import '../src/rust/api/catalog.dart';
 import '../util/app_error.dart';
 import '../util/device.dart';
+import '../util/look.dart';
 import 'common.dart';
 import 'pressable.dart';
 import 'smooth_scroll.dart';
@@ -222,7 +223,7 @@ class _PosterCardState extends State<PosterCard> {
       'square' => height,
       _ => height * 2 / 3,
     };
-    final poster = PosterImage(url: item.poster, radius: corner(14));
+    final poster = PosterImage(url: item.poster, radius: _coverRadius(context));
     return Pressable(
       focusNode: widget.focusNode,
       onHighlight: _setHover,
@@ -240,8 +241,8 @@ class _PosterCardState extends State<PosterCard> {
                 duration: Motion.fast,
                 height: height,
                 width: width,
-                foregroundDecoration: tvRing(_hover, corner(14)),
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(corner(14))),
+                foregroundDecoration: tvRing(_hover, _coverRadius(context)),
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(_coverRadius(context))),
                 child: Device.isTv ? poster : Hero(tag: widget.heroTag, child: poster),
               ),
             ),
@@ -302,7 +303,7 @@ class SkeletonRow extends StatelessWidget {
                 Skeleton(
                   width: posterHeightOf(context) * 2 / 3,
                   height: posterHeightOf(context),
-                  radius: corner(14),
+                  radius: _coverRadius(context),
                 ),
                 const SizedBox(height: 10),
                 const Skeleton(width: 100, height: 14, radius: 4),
@@ -446,3 +447,5 @@ class _RowError extends StatelessWidget {
     );
   }
 }
+
+double _coverRadius(BuildContext context) => corner(Look.of(context).cover);

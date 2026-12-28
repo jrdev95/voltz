@@ -8,9 +8,13 @@ import 'common.dart';
 import 'panel.dart';
 import 'player_controls.dart' show formatClock;
 import 'pressable.dart';
-import 'side_nav.dart' show accent;
 import 'smooth_scroll.dart';
 import 'tv_shelf.dart';
+import 'look_shapes.dart';
+import 'look_surface.dart';
+import '../util/look.dart';
+
+part 'continue_look.dart';
 
 /// Cartões deitados, com a imagem de fundo do título.
 double _wideWidth(BuildContext context) => isCompact(context)
@@ -53,6 +57,8 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final look = Look.of(context);
+    final styled = isCompact(context) && !look.isVoltz;
     return ListenableBuilder(
       listenable: WatchHistory.instance,
       builder: (context, _) {
@@ -96,7 +102,7 @@ class _ContinueWatchingRowState extends State<ContinueWatchingRow> {
                       ),
                     ),
                     SizedBox(
-                      height: _wideHeight(context) + 60,
+                      height: styled ? _lookRowHeight(look.kind) : _wideHeight(context) + 60,
                       child: TvShelf(
                         scroll: _scroll,
                         first: _first,
@@ -240,7 +246,9 @@ class _ContinueCardState extends State<_ContinueCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final look = Look.of(context);
     final e = widget.entry;
+    if (isCompact(context) && !look.isVoltz) return lookCard(look);
     return _wide(theme, e, _left);
   }
 
@@ -308,7 +316,7 @@ class _ContinueCardState extends State<_ContinueCard> {
                               child: LinearProgressIndicator(
                                 value: e.progress,
                                 minHeight: 4,
-                                color: accent,
+                                color: Look.of(context).accent,
                                 backgroundColor: Colors.white24,
                               ),
                             ),

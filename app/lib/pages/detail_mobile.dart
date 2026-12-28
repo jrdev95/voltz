@@ -193,12 +193,12 @@ class _MobileDetail extends StatelessWidget {
                   showCheckmark: false,
                   label: Text(s == 0 ? 'Especiais' : 'Temporada $s'),
                   labelStyle: TextStyle(
-                    color: on ? const Color(0xFF141414) : Colors.white70,
+                    color: on ? Theme.of(context).colorScheme.onPrimary : Colors.white70,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                  selectedColor: Colors.white,
+                  selectedColor: Theme.of(context).colorScheme.primary,
                   backgroundColor: Colors.white.withValues(alpha: 0.08),
                   side: BorderSide.none,
                   shape: const StadiumBorder(),
@@ -232,32 +232,13 @@ class _MobileActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final id = page._meta?.id ?? page.widget.id;
-    WatchEntry? started;
-    for (final e in WatchHistory.instance.entries) {
-      if (e.target.metaId == id) started = e;
-    }
+    final go = _MainAction.of(page);
     final series = page._isSeries;
-    final best = series ? null : page._bestStream;
-    final busy =
-        started == null && (page._meta == null && page._metaError == null || !series && page._loadingStreams);
-    final onPressed = started != null
-        ? () => page._resume(started!)
-        : page._meta == null && !page._loadingStreams && best == null
-        ? null
-        : page._primaryAction;
-    final label = started != null
-        ? started.resumeLabel
-        : busy
-        ? 'Procurando fontes…'
-        : onPressed == null
-        ? 'Sem fontes disponíveis'
-        : page._primaryLabel;
     final streams = page._streams?.fold<int>(0, (n, g) => n + g.streams.length) ?? 0;
 
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xFF1A1A1A),
+        color: Look.of(context).bar,
         border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.06))),
       ),
       child: SafeArea(
@@ -269,9 +250,9 @@ class _MobileActions extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // O que o botão vai tocar, para não ser uma surpresa.
-              if (started == null && best != null) ...[
+              if (!go.started && go.best != null) ...[
                 Text(
-                  _describe(best),
+                  _describeStream(page, go.best!),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -287,14 +268,14 @@ class _MobileActions extends StatelessWidget {
                         minimumSize: const Size(0, 52),
                         textStyle: appText(size: 15, weight: FontWeight.w700),
                       ),
-                      onPressed: busy ? null : onPressed,
-                      icon: busy
+                      onPressed: go.busy ? null : go.onPressed,
+                      icon: go.busy
                           ? const SizedBox.square(
                               dimension: 18,
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
                             )
                           : const Icon(Icons.play_arrow_rounded, size: 26),
-                      label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      label: Text(go.label, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                   ),
                   if (!series && page._meta != null) ...[
@@ -320,16 +301,63 @@ class _MobileActions extends StatelessWidget {
       ),
     );
   }
+}
 
-  /// "Torrentio 1080p · áudio em português · excelente".
-  String _describe(api.StreamItem s) {
-    final rank = page._rankOf(s);
-    return [
-      (s.name ?? (s.isTorrent ? 'Torrent' : 'Link')).replaceAll(RegExp(r'\s+'), ' ').trim(),
-      if (ptAudioOfStream(s) == PtAudio.yes) 'áudio em português',
-      if (rank != null) rank.verdict,
-    ].join(' · ');
+/// O que o botão principal faz agora: continuar, assistir ou esperar as fontes.
+class _MainAction {
+  const _MainAction({
+    required this.label,
+    required this.busy,
+    required this.started,
+    required this.best,
+    required this.onPressed,
+  });
+
+  factory _MainAction.of(_DetailPageState page) {
+    final id = page._meta?.id ?? page.widget.id;
+    WatchEntry? started;
+    for (final e in WatchHistory.instance.entries) {
+      if (e.target.metaId == id) started = e;
+    }
+    final series = page._isSeries;
+    final best = series ? null : page._bestStream;
+    final busy =
+        started == null && (page._meta == null && page._metaError == null || !series && page._loadingStreams);
+    final onPressed = started != null
+        ? () => page._resume(started!)
+        : page._meta == null && !page._loadingStreams && best == null
+        ? null
+        : page._primaryAction;
+    return _MainAction(
+      busy: busy,
+      started: started != null,
+      best: best,
+      onPressed: onPressed,
+      label: started != null
+          ? started.resumeLabel
+          : busy
+          ? 'Procurando fontes…'
+          : onPressed == null
+          ? 'Sem fontes disponíveis'
+          : page._primaryLabel,
+    );
   }
+
+  final String label;
+  final bool busy;
+  final bool started;
+  final api.StreamItem? best;
+  final VoidCallback? onPressed;
+}
+
+/// "Torrentio 1080p · áudio em português · excelente".
+String _describeStream(_DetailPageState page, api.StreamItem s) {
+  final rank = page._rankOf(s);
+  return [
+    (s.name ?? (s.isTorrent ? 'Torrent' : 'Link')).replaceAll(RegExp(r'\s+'), ' ').trim(),
+    if (ptAudioOfStream(s) == PtAudio.yes) 'áudio em português',
+    if (rank != null) rank.verdict,
+  ].join(' · ');
 }
 
 /// Sinopse em 3 linhas; um toque mostra o resto.
@@ -379,7 +407,11 @@ class _ReadMoreState extends State<_ReadMore> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
                       _open ? 'Mostrar menos' : 'Ler mais',
-                      style: const TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w700),
+                      style: TextStyle(
+                        color: Look.of(context).link,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
               ],
@@ -435,7 +467,7 @@ class _MobileEpisode extends StatelessWidget {
                             child: LinearProgressIndicator(
                               value: progress,
                               minHeight: 4,
-                              color: accent,
+                              color: Look.of(context).accent,
                               backgroundColor: Colors.black54,
                             ),
                           ),

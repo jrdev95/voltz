@@ -19,9 +19,12 @@ import 'common.dart';
 import 'focus_tile.dart';
 import 'loading_logo.dart';
 import 'pressable.dart';
-import 'side_nav.dart' show accent;
+import '../util/look.dart';
+import 'look_shapes.dart';
+import 'look_surface.dart';
 import '../util/fonts.dart';
 
+part 'player_look.dart';
 part 'player_touch.dart';
 
 /// Estado que a página do player compartilha com os controles. Os controles
@@ -59,6 +62,19 @@ class PlayerHud extends ChangeNotifier {
   set decoder(String? v) {
     if (v == _decoder) return;
     _decoder = v;
+    notifyListeners();
+  }
+
+  /// Os controles estão na tela (o diagnóstico da TV só trabalha com eles).
+  bool controlsShown = false;
+
+  /// TV: por que a imagem parou, se parou.
+  String? get freezes => _freezes;
+  String? _freezes;
+
+  set freezes(String? v) {
+    if (v == _freezes) return;
+    _freezes = v;
     notifyListeners();
   }
 
@@ -138,6 +154,7 @@ class PlayerControls extends StatefulWidget {
   /// Nome (e imagem) do título, que pulsa quando o vídeo para para carregar.
   final String logoTitle;
   final String? logo;
+
   final VoidCallback onBack;
   final ValueChanged<VideoPrefs> onPrefs;
 
@@ -679,6 +696,7 @@ class _PlayerControlsState extends State<PlayerControls> {
     final show = phone
         ? _panel == null && (!_playing || _visible && !counting)
         : _visible || !_playing || _panel != null;
+    hud.controlsShown = show;
     final remaining = _duration > _position ? _duration - _position : Duration.zero;
     final safe = MediaQuery.paddingOf(context);
     _placeSubtitle(show, safe.bottom);
@@ -739,7 +757,12 @@ class _PlayerControlsState extends State<PlayerControls> {
               ),
               if (phone)
                 Positioned.fill(
-                  child: _Fade(visible: show, child: _phoneChrome(context, remaining)),
+                  child: _Fade(
+                    visible: show,
+                    child: Look.of(context).isVoltz
+                        ? _phoneChrome(context, remaining)
+                        : _lookChrome(context, remaining),
+                  ),
                 )
               else ...[
                 // Faixa de cima: voltar, título e números do motor.
@@ -753,7 +776,10 @@ class _PlayerControlsState extends State<PlayerControls> {
                       title: widget.title,
                       subtitle: widget.subtitle,
                       status: hud.status,
-                      metrics: [?hud.metrics?.summary, ?hud.decoder].join('  ·  '),
+                      metrics: [
+                        [?hud.metrics?.summary, ?hud.decoder].join('  ·  '),
+                        ?hud.freezes,
+                      ].join('\n'),
                       onBack: widget.onBack,
                     ),
                   ),
@@ -1557,6 +1583,8 @@ class _SeekBarState extends State<_SeekBar> {
         final bubbleX = widget.scrub != null ? w * played : _hoverX;
         final loaded = _fraction(widget.buffer);
         final barH = active ? 7.0 : 4.0;
+        final look = Look.of(context);
+        final styled = Device.isPhone && !look.isVoltz;
         return MouseRegion(
           cursor: SystemMouseCursors.click,
           onHover: (e) => _point(e.localPosition.dx, w),
@@ -1593,40 +1621,50 @@ class _SeekBarState extends State<_SeekBar> {
                 clipBehavior: Clip.none,
                 alignment: Alignment.centerLeft,
                 children: [
-                  AnimatedContainer(
-                    duration: Motion.fast,
-                    height: barH,
-                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4)),
-                  ),
-                  AnimatedContainer(
-                    duration: Motion.fast,
-                    height: barH,
-                    width: w * loaded,
-                    decoration: BoxDecoration(color: Colors.white38, borderRadius: BorderRadius.circular(4)),
-                  ),
-                  AnimatedContainer(
-                    duration: Motion.fast,
-                    height: barH,
-                    width: w * played,
-                    decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(4)),
-                  ),
-                  Positioned(
-                    left: w * played - 8,
-                    child: AnimatedScale(
-                      // Sem mouse não há "passar por cima": a bolinha fica à vista.
-                      scale: active ? 1 : (Device.isPhone ? 0.75 : 0),
+                  if (styled)
+                    _LookTrack(look: look, played: played, loaded: loaded)
+                  else ...[
+                    AnimatedContainer(
                       duration: Motion.fast,
-                      child: Container(
-                        width: 16,
-                        height: 16,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white,
-                          boxShadow: [BoxShadow(color: Colors.black45, blurRadius: 6)],
+                      height: barH,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    AnimatedContainer(
+                      duration: Motion.fast,
+                      height: barH,
+                      width: w * loaded,
+                      decoration: BoxDecoration(
+                        color: Colors.white38,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    AnimatedContainer(
+                      duration: Motion.fast,
+                      height: barH,
+                      width: w * played,
+                      decoration: BoxDecoration(color: look.accent, borderRadius: BorderRadius.circular(4)),
+                    ),
+                    Positioned(
+                      left: w * played - 8,
+                      child: AnimatedScale(
+                        // Sem mouse não há "passar por cima": a bolinha fica à vista.
+                        scale: active ? 1 : (Device.isPhone ? 0.75 : 0),
+                        duration: Motion.fast,
+                        child: Container(
+                          width: 16,
+                          height: 16,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white,
+                            boxShadow: [BoxShadow(color: Colors.black45, blurRadius: 6)],
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                   if (bubbleX != null && widget.duration > Duration.zero)
                     Positioned(
                       left: 0,
@@ -2196,7 +2234,8 @@ class _OptionList extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (o.selected) Icon(Icons.check_rounded, color: c.focused ? c.fg : accent, size: 22),
+                if (o.selected)
+                  Icon(Icons.check_rounded, color: c.focused ? c.fg : Look.of(context).link, size: 22),
               ],
             ),
           ),
@@ -2252,7 +2291,8 @@ class _StyleEditor extends StatelessWidget {
                     ),
                   ),
                 Text(text, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                if (value == selected) Icon(Icons.check_rounded, size: 18, color: c.focused ? c.fg : accent),
+                if (value == selected)
+                  Icon(Icons.check_rounded, size: 18, color: c.focused ? c.fg : Look.of(context).link),
               ],
             ),
           ),
@@ -2558,7 +2598,7 @@ class _DelayControl extends StatelessWidget {
                   label,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    color: ms == 0 ? Colors.white : accent,
+                    color: ms == 0 ? Colors.white : Look.of(context).link,
                     fontWeight: FontWeight.w800,
                     fontSize: 15,
                     fontFeatures: const [FontFeature.tabularFigures()],

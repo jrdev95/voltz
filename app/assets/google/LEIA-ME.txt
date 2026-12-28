@@ -1,0 +1,3 @@
+O arquivo g.png desta pasta é o "G" oficial do Google, tirado do pacote dele:
+https://developers.google.com/identity/branding-guidelines
+Não pode ser redesenhado nem mudar de cor.

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/src/player/native/core/native_library.dart';
 
 import '../src/rust/api/player.dart' as engine;
+import '../util/device.dart';
 import 'frame_grabber.dart';
 
 /// O que a prévia mostra agora.
@@ -44,9 +45,9 @@ class FramePreview {
   static const _rest = Duration(milliseconds: 300);
 
   /// Sem uso, o decodificador fecha: num 4K ele ocupa bastante memória.
-  static const _idle = Duration(seconds: 15);
+  static final _idle = Duration(seconds: Device.isTv ? 4 : 15);
   static const _maxFetches = 6;
-  static const _maxCached = 60;
+  static final _maxCached = Device.isTv ? 20 : 60;
 
   /// Um aparelho que leva mais do que isto por quadro não dá conta.
   static const _tooSlow = Duration(seconds: 3);

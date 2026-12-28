@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../util/fonts.dart';
 import '../util/device.dart';
+import '../util/look.dart';
 import 'focus_tile.dart';
 
 /// Abre uma janela do app: no celular em pé, um painel que sobe de baixo, perto
@@ -30,7 +31,7 @@ Future<T?> _showSheet<T>({
     isDismissible: barrierDismissible,
     enableDrag: barrierDismissible,
     showDragHandle: true,
-    backgroundColor: const Color(0xFF1E1E1E),
+    backgroundColor: Look.of(context).sheet,
     builder: builder,
   );
 }

@@ -38,6 +38,21 @@ abstract final class Device {
     filesDir = info?['filesDir'] as String?;
   }
 
+  /// Por que o app fechou sozinho da última vez ("faltou memória · 26/12 23:20 ·
+  /// 512 MB"), contado pelo Android 11 ou mais novo. `null` se não fechou.
+  static Future<String?> lastCrash() async {
+    if (!isAndroid) return null;
+    try {
+      final e = await _channel.invokeMapMethod<String, Object?>('lastCrash');
+      if (e == null) return null;
+      final at = DateTime.fromMillisecondsSinceEpoch(e['at']! as int);
+      String two(int n) => '$n'.padLeft(2, '0');
+      return '${e['why']} · ${two(at.day)}/${two(at.month)} ${two(at.hour)}:${two(at.minute)} · ${e['mb']} MB';
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Player aberto: sempre deitado, virando de lado junto com o celular.
   static Future<void> setLandscape(bool on) => _channel.invokeMethod('landscape', on);
 }

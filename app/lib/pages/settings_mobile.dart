@@ -7,6 +7,16 @@ class _MobileSettings extends StatelessWidget {
 
   final _SettingsPageState page;
 
+  static Future<void> _pickLook(BuildContext context) async {
+    final now = appLook.value;
+    final picked = await showOptions<AppLook>(
+      context,
+      title: 'Visual',
+      options: [for (final l in AppLook.values) AppOption(l, l.label, selected: l == now)],
+    );
+    if (picked != null && picked != now) setLook(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final storage = page._storage;
@@ -62,6 +72,18 @@ class _MobileSettings extends StatelessWidget {
                       ),
                     ],
             ),
+          SettingGroup(
+            title: 'Aparência',
+            note: appLook.value.followsCover ? 'As cores acompanham a capa que está na tela.' : null,
+            children: [
+              SettingRow(
+                icon: Icons.palette_outlined,
+                title: 'Visual',
+                value: Look.of(context).kind.label,
+                onTap: () => _pickLook(context),
+              ),
+            ],
+          ),
           SettingGroup(
             title: 'Reprodução',
             note: Device.isPhone ? 'No vídeo, dois toques nos lados pulam 10 s, e no meio pausam.' : null,

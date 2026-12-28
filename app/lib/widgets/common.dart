@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../util/app_error.dart';
 import '../util/device.dart';
 import '../util/image_size.dart';
+import '../util/look.dart';
 import '../util/disk_image.dart';
 import 'panel.dart';
 
@@ -337,6 +338,7 @@ class PageHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final muted = colors.onSurfaceVariant;
+    final look = Look.of(context);
     // Celular em pé: título com a ação ao lado e a explicação embaixo, na
     // largura toda. O menu já mostra o ícone da tela.
     if (isCompact(context)) {
@@ -350,10 +352,12 @@ class PageHeader extends StatelessWidget {
                 Expanded(
                   child: Text(
                     title,
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.5,
-                    ),
+                    style: look.isVoltz
+                        ? theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                          )
+                        : look.display(32),
                   ),
                 ),
                 ?trailing,
@@ -528,6 +532,7 @@ class _PageBodyState extends State<PageBody> {
 
   @override
   Widget build(BuildContext context) {
+    final bg = Look.of(context).background;
     return Stack(
       children: [
         Align(
@@ -540,7 +545,13 @@ class _PageBodyState extends State<PageBody> {
               child: ListView(
                 // Soma a barra de status do celular (zero no computador).
                 padding: isCompact(context)
-                    ? EdgeInsets.fromLTRB(16, 8 + MediaQuery.paddingOf(context).top, 16, 32)
+                    ? EdgeInsets.fromLTRB(
+                        16,
+                        8 + MediaQuery.paddingOf(context).top,
+                        16,
+                        // Mais o menu, quando ele flutua sobre a lista.
+                        32 + MediaQuery.paddingOf(context).bottom,
+                      )
                     : Device.isTv
                     ? const EdgeInsets.fromLTRB(32, 0, 48, 40)
                     : EdgeInsets.fromLTRB(48, 8 + MediaQuery.paddingOf(context).top, 48, 48),
@@ -561,13 +572,17 @@ class _PageBodyState extends State<PageBody> {
                 valueListenable: _scrolled,
                 builder: (context, on, child) =>
                     AnimatedOpacity(opacity: on ? 1 : 0, duration: Motion.fast, child: child),
-                child: const DecoratedBox(
+                child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Color(0xF2141414), Color(0xE6141414), Color(0x00141414)],
-                      stops: [0, 0.7, 1],
+                      colors: [
+                        bg.withValues(alpha: 0.95),
+                        bg.withValues(alpha: 0.9),
+                        bg.withValues(alpha: 0),
+                      ],
+                      stops: const [0, 0.7, 1],
                     ),
                   ),
                 ),

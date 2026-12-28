@@ -10,6 +10,7 @@ import '../src/rust/api/sources.dart' as sources;
 import '../src/rust/api/update.dart';
 import '../util/app_error.dart';
 import '../util/device.dart';
+import '../util/look.dart';
 import '../util/paced_binding.dart';
 import '../util/update_schedule.dart';
 import '../widgets/app_update.dart';
@@ -75,6 +76,9 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _loadStorage();
+    Device.lastCrash().then((v) {
+      if (mounted) setState(() => _lastCrash = v);
+    });
     _account.addListener(_onAccount);
   }
 
@@ -88,6 +92,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   final _account = AccountSync.instance;
+  String? _lastCrash;
 
   /// Sincronizou: as preferências podem ter vindo de outro aparelho.
   void _onAccount() {

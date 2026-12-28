@@ -237,5 +237,7 @@ class _TvSettings extends StatelessWidget {
         onTap: () => showFrameMeter.value = !on,
       ),
     ),
+    if (page._lastCrash != null)
+      TvRow(title: 'O app fechou sozinho', about: 'Motivo dado pelo Android: ${page._lastCrash}'),
   ];
 }

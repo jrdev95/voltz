@@ -110,7 +110,7 @@ class _MobileHeroState extends State<MobileHero> {
               AnimatedSwitcher(
                 duration: Motion.fast,
                 child: Text(
-                  _facts(items[index]),
+                  heroFacts(items[index]),
                   key: ValueKey(items[index].id),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -181,7 +181,7 @@ class _HeroCard extends StatelessWidget {
 }
 
 /// "Filme · 2026 · ★ 8,1".
-String _facts(MetaItem item) {
+String heroFacts(MetaItem item) {
   final rating = item.imdbRating;
   return [
     kindLabel(item.kind),

@@ -21,11 +21,16 @@ import '../widgets/smooth_scroll.dart';
 import '../widgets/watched_badge.dart';
 import '../util/app_error.dart';
 import '../util/device.dart';
+import '../util/look.dart';
+import '../util/stream_facts.dart';
+import '../widgets/look_shapes.dart';
+import '../widgets/look_surface.dart';
 import '../util/tv.dart';
 import 'player_page.dart';
 import '../util/fonts.dart';
 
 part 'detail_desktop.dart';
+part 'detail_look.dart';
 part 'detail_mobile.dart';
 
 /// Página do título. Na TV e no celular deitado: fundo em tela cheia, logo,
@@ -411,16 +416,21 @@ class _DetailPageState extends State<DetailPage> {
   void _setAddonFilter(String? id) => setState(() => _addonFilter = id);
   void _toggleSort() => setState(() => _sortBest = !_sortBest);
 
+  /// De onde o painel das fontes tira as cores da capa ([_LookDetail]).
+  BuildContext? _themed;
+
   /// Celular em pé: as fontes sobem num painel, com a melhor a um toque.
   Future<void> _openSourcesSheet() async {
     if (_sheetOpen) return;
     _sheetOpen = true;
+    final themed = _themed;
+    final context = themed != null && themed.mounted ? themed : this.context;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
-      backgroundColor: const Color(0xFF1C1C1C),
+      backgroundColor: Look.of(context).isVoltz ? const Color(0xFF1C1C1C) : Look.of(context).sheet,
       builder: (context) => SizedBox(
         height: MediaQuery.sizeOf(context).height * 0.86,
         child: ListenableBuilder(
@@ -629,7 +639,7 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (isCompact(context)) return _MobileDetail(this);
+    if (isCompact(context)) return Look.of(context).isVoltz ? _MobileDetail(this) : _LookDetail(this);
     if (isWide(context)) return _DesktopDetail(this);
     final meta = _meta;
     final background = meta?.background ?? widget.preview?.background;

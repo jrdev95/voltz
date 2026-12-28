@@ -52,7 +52,7 @@ class AccountSync extends ChangeNotifier {
     _state = api.accountState();
     WatchHistory.instance.addListener(changed);
     VideoPrefs.onSaved = changed;
-    _lifecycle = AppLifecycleListener(onShow: sync, onHide: sync);
+    _lifecycle = AppLifecycleListener(onShow: sync, onHide: () => sync(force: true));
     _periodic = Timer.periodic(_every, (_) => sync());
     // Não disputa a internet com a tela inicial.
     _next = Timer(const Duration(seconds: 4), sync);
@@ -87,9 +87,16 @@ class AccountSync extends ChangeNotifier {
     _next = Timer(const Duration(seconds: 2), sync);
   }
 
-  /// Sincroniza agora. Chamado durante outra, repete quando ela acabar.
-  Future<void> sync() {
-    if (!signedIn) return Future.value();
+  int _held = 0;
+
+  /// Vídeo tocando na TV: espera acabar, para não disputar o processador.
+  /// Conta as telas: no próximo episódio, a nova abre antes de a antiga fechar.
+  void hold(bool on) => _held += on ? 1 : -1;
+
+  /// Sincroniza agora. Chamado durante outra, repete quando ela acabar. [force]:
+  /// mesmo com um vídeo tocando (o app está saindo da frente).
+  Future<void> sync({bool force = false}) {
+    if (!signedIn || (_held > 0 && !force)) return Future.value();
     final running = _running;
     if (running != null) {
       _again = true;

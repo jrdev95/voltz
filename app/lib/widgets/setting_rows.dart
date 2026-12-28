@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'look_surface.dart';
+
 /// Grupo de linhas do celular: nome em cima, linhas juntas num cartão e uma
 /// explicação curta embaixo.
 class SettingGroup extends StatelessWidget {
@@ -26,10 +28,7 @@ class SettingGroup extends StatelessWidget {
             ),
           ),
           // Material: o efeito do toque aparece por cima da cor do cartão.
-          Material(
-            color: Colors.white.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(20),
-            clipBehavior: Clip.antiAlias,
+          LookCard(
             child: Column(
               children: [
                 for (final (i, row) in children.indexed) ...[

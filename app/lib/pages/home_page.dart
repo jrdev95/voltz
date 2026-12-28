@@ -4,11 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../src/rust/api/catalog.dart' as api;
 import '../util/device.dart';
+import '../util/look.dart';
 import '../util/magnet_link.dart';
 import '../widgets/catalog_row_view.dart';
 import '../widgets/common.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/featured_banner.dart';
+import '../widgets/look_hero.dart';
+import '../widgets/look_surface.dart';
 import '../widgets/mobile_hero.dart';
 import '../widgets/search_field.dart';
 import '../widgets/side_nav.dart' show SideNav;
@@ -22,7 +25,10 @@ import 'player_page.dart';
 /// aparecem aqui mesmo, no lugar dos catálogos, enquanto se digita; um magnet
 /// ou link https colado toca direto.
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.search, this.scrolled, this.showTopBar = true});
+  const HomePage({super.key, this.search, this.scrolled, this.showTopBar = true, this.onCover});
+
+  /// A capa do destaque mudou (só nos visuais que seguem a capa).
+  final ValueChanged<String?>? onCover;
 
   /// No computador, a busca fica no menu do app: o texto dela, e o aviso de
   /// que há conteúdo passando por baixo do menu, são de quem monta o menu.
@@ -222,7 +228,7 @@ class HomePageState extends State<HomePage> {
       controller: _searchScroll,
       padding: EdgeInsets.only(
         top: (Device.isTv ? TvNav.height + 8 : 104) + MediaQuery.paddingOf(context).top,
-        bottom: 48,
+        bottom: 48 + (isCompact(context) ? MediaQuery.paddingOf(context).bottom : 0),
       ),
       children: [
         Padding(
@@ -294,11 +300,16 @@ class HomePageState extends State<HomePage> {
         controller: _scroll,
         // Sempre dá para puxar e recarregar, mesmo com pouca coisa na tela.
         physics: compact ? const AlwaysScrollableScrollPhysics() : null,
-        padding: EdgeInsets.only(bottom: compact ? 24 : 48),
+        padding: EdgeInsets.only(bottom: compact ? 24 + MediaQuery.paddingOf(context).bottom : 48),
         children: [
           AnimatedSwitcher(
             duration: Motion.slow,
-            child: compact && _featured.isNotEmpty
+            child: compact && _featured.isNotEmpty && !Look.of(context).isVoltz
+                ? SmoothTheme(
+                    key: ValueKey('$_refreshToken ${Look.of(context).kind.id}'),
+                    child: LookHero(items: _featured, onCover: (url) => widget.onCover?.call(url)),
+                  )
+                : compact && _featured.isNotEmpty
                 ? MobileHero(key: ValueKey(_refreshToken), items: _featured)
                 : compact && !_anyRowLoaded && catalogs.isNotEmpty
                 ? const MobileHeroSkeleton(key: ValueKey('hero-loading'))
@@ -319,7 +330,7 @@ class HomePageState extends State<HomePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const ContinueWatchingRow(),
+                const SmoothTheme(child: ContinueWatchingRow()),
                 if (catalogs.isEmpty)
                   const EmptyState(
                     icon: Icons.view_carousel,
@@ -355,6 +366,7 @@ class HomePageState extends State<HomePage> {
             );
     }
 
+    final bg = Look.of(context).background;
     return Scaffold(
       body: Stack(
         children: [
@@ -385,8 +397,8 @@ class HomePageState extends State<HomePage> {
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: scrolled
-                          ? [const Color(0xF2141414), const Color(0xB3141414), const Color(0x00141414)]
-                          : [const Color(0x59141414), const Color(0x00141414), const Color(0x00141414)],
+                          ? [bg.withValues(alpha: 0.95), bg.withValues(alpha: 0.7), bg.withValues(alpha: 0)]
+                          : [bg.withValues(alpha: 0.35), bg.withValues(alpha: 0), bg.withValues(alpha: 0)],
                     ),
                   ),
                   child: child,
@@ -400,11 +412,13 @@ class HomePageState extends State<HomePage> {
                           : const EdgeInsets.symmetric(horizontal: SideNav.width + 120),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 520),
-                        child: SearchField(
-                          controller: _search,
-                          onSubmitted: submit,
-                          onChanged: onTyping,
-                          onClear: clearSearch,
+                        child: SmoothTheme(
+                          child: SearchField(
+                            controller: _search,
+                            onSubmitted: submit,
+                            onChanged: onTyping,
+                            onClear: clearSearch,
+                          ),
                         ),
                       ),
                     ),

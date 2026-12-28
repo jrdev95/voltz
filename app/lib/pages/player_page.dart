@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/services.dart' show SystemChrome, SystemUiMode;
 import 'package:material_ui/material_ui.dart';
-import 'package:media_kit/media_kit.dart' show Media, NativePlayer, Player;
+import 'package:media_kit/media_kit.dart' show Media, NativePlayer, Player, PlayerConfiguration;
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../player/account_sync.dart';
 import '../player/frame_preview.dart';
 import '../player/language_pref.dart';
+import '../player/tv_freeze.dart';
 import '../player/tv_video.dart';
 import '../player/next_episode.dart';
 import '../player/playback_metrics.dart';
@@ -19,8 +20,9 @@ import '../src/rust/api/player.dart' as engine;
 import '../util/device.dart';
 import '../widgets/common.dart';
 import '../widgets/loading_logo.dart';
+import '../widgets/look_surface.dart';
 import '../widgets/player_controls.dart';
-import '../widgets/side_nav.dart' show accent;
+import '../util/look.dart';
 import '../util/app_error.dart';
 
 /// Toca um stream: torrent (pelo motor do app, com os trackers do Voltz)
@@ -72,7 +74,10 @@ class _PlayerPageState extends State<PlayerPage> {
     () => engine.stopStream(hash: hash).timeout(const Duration(seconds: 10)),
   );
 
-  late final Player _player = Player();
+  // A TV tem pouca memória: o normal seria guardar 32 MB à frente e 32 MB atrás.
+  late final Player _player = Player(
+    configuration: PlayerConfiguration(bufferSize: Device.isTv ? 24 << 20 : 32 << 20),
+  );
   late final VideoController _video = VideoController(_player, configuration: videoOutput());
   final _videoKey = GlobalKey<VideoState>();
   VideoPrefs _prefs = VideoPrefs.load();
@@ -102,18 +107,25 @@ class _PlayerPageState extends State<PlayerPage> {
   final _subs = <StreamSubscription<Object?>>[];
   Timer? _saveTimer;
   Timer? _decoderTimer;
+  Timer? _freezeTimer;
+  FreezeWatch? _freeze;
   bool _slowFormatWarned = false;
   bool _reported = false;
 
   // Botão Home, TV desligada, app fechado pelo sistema: aqui a tela não chega a
   // fechar, então o ponto é guardado ao sair da frente.
-  late final _lifecycle = AppLifecycleListener(onHide: _saveProgress);
+  late final _lifecycle = AppLifecycleListener(
+    onHide: _saveProgress,
+    // De volta de outro app, a saída de vídeo é refeita.
+    onShow: () => _videoShown ? _watchDecoder() : null,
+  );
 
   @override
   void initState() {
     super.initState();
     _lifecycle;
     _MobileScreen.enter();
+    if (Device.isTv) AccountSync.instance.hold(true);
     _start();
     _findNext();
   }
@@ -199,6 +211,7 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _configurePlayer() async {
     final platform = _player.platform;
     if (platform is NativePlayer) {
+      if (Device.isTv) await platform.setProperty('demuxer-max-back-bytes', '${4 << 20}');
       await platform.setProperty('slang', ptLanguages);
       if (_prefs.preferPtAudio) await platform.setProperty('alang', ptLanguages);
     }
@@ -280,6 +293,14 @@ class _PlayerPageState extends State<PlayerPage> {
   Future<void> _openMedia(String url) async {
     setState(() => _opened = true);
     _bump(0.45);
+    // O media_kit manda o libmpv copiar o vídeo inteiro para outro arquivo. Um
+    // torrent já está no disco: seria uma segunda cópia, gravada o mais rápido que
+    // der, e numa TV isso trava a imagem.
+    final mpv = _player.platform;
+    if (mpv is NativePlayer && (_hash != null || Device.isTv)) {
+      await mpv.setProperty('cache-on-disk', 'no');
+      if (!mounted || _closing) return;
+    }
     final stream = _player.stream;
     _subs.add(
       stream.buffer.listen((buffer) {
@@ -367,14 +388,17 @@ class _PlayerPageState extends State<PlayerPage> {
     }
   }
 
-  /// TV: logo que o vídeo começa, e depois de vez em quando (ao voltar de outro
-  /// app a saída de vídeo é refeita), confere se o decodificador da TV assumiu.
+  /// TV: logo que o vídeo começa, e ao voltar de outro app, confere se o
+  /// decodificador da TV assumiu. Depois da resposta não pergunta mais: a
+  /// pergunta pode segurar a imagem.
   void _watchDecoder() {
     if (!Device.isTv) return;
+    _watchFreezes();
     Future<void> check() async {
       try {
         final info = await checkTvDecoder(_player);
         if (!mounted || _closing || info == null) return;
+        _decoderTimer?.cancel();
         _hud.decoder = info.label;
         if (!info.hardware && !_slowFormatWarned) {
           _slowFormatWarned = true;
@@ -393,9 +417,22 @@ class _PlayerPageState extends State<PlayerPage> {
       }
     }
 
-    _decoderTimer = Timer(const Duration(seconds: 3), () {
-      check();
-      _decoderTimer = Timer.periodic(const Duration(seconds: 10), (_) => check());
+    _decoderTimer?.cancel();
+    _decoderTimer = Timer.periodic(const Duration(seconds: 3), (_) => check());
+  }
+
+  /// TV: os números das travadas, renovados só com os controles na tela.
+  void _watchFreezes() {
+    if (_freeze != null) return;
+    final watch = _freeze = FreezeWatch(_player);
+    _freezeTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (!_hud.controlsShown || _closing) return;
+      try {
+        final text = await watch.report();
+        if (mounted && !_closing) _hud.freezes = text;
+      } catch (_) {
+        // Player fechando.
+      }
     });
   }
 
@@ -489,6 +526,8 @@ class _PlayerPageState extends State<PlayerPage> {
     _reportMetrics();
     _metrics?.dispose();
     _saveTimer?.cancel();
+    _freezeTimer?.cancel();
+    _freeze?.dispose();
     _decoderTimer?.cancel();
     for (final sub in _subs) {
       sub.cancel();
@@ -501,6 +540,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final hash = _hash;
     // Para o torrent e apaga o que foi baixado (sem esperar a tela fechar).
     if (hash != null) _stop(hash).ignore();
+    if (Device.isTv) AccountSync.instance.hold(false);
     AccountSync.instance.soon();
     super.dispose();
   }
@@ -575,18 +615,24 @@ class _PlayerPageState extends State<PlayerPage> {
       fit: _prefs.fit,
       subtitleViewConfiguration: _prefs.subtitles,
       // Controles próprios; o mesmo construtor serve para a tela cheia.
-      controls: (state) => PlayerControls(
-        videoState: state,
-        player: _player,
-        hud: _hud,
-        title: title,
-        subtitle: subtitle,
-        logoTitle: widget.target?.name ?? widget.title,
-        logo: widget.logo,
-        onBack: _back,
-        onPrefs: _applyPrefs,
-        onPlayNext: _playNext,
-      ),
+      controls: (state) {
+        final controls = PlayerControls(
+          videoState: state,
+          player: _player,
+          hud: _hud,
+          title: title,
+          subtitle: subtitle,
+          logoTitle: widget.target?.name ?? widget.title,
+          logo: widget.logo,
+          onBack: _back,
+          onPrefs: _applyPrefs,
+          onPlayNext: _playNext,
+        );
+        // Celular: alguns visuais usam as cores da capa nos controles.
+        return !Device.isPhone
+            ? controls
+            : CoverTheme(url: widget.target?.poster ?? widget.backdrop, backdrop: false, child: controls);
+      },
     );
   }
 }
@@ -710,7 +756,7 @@ class _LoadingView extends StatelessWidget {
               builder: (context, v, _) => LinearProgressIndicator(
                 value: v,
                 minHeight: 3,
-                color: accent,
+                color: Look.of(context).accent,
                 backgroundColor: Colors.white10,
               ),
             ),

@@ -12,18 +12,23 @@ class _MobileAddons extends StatelessWidget {
     final addons = page._addons;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final top = MediaQuery.paddingOf(context).top;
+    final look = Look.of(context);
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: page._installing ? null : page._askUrl,
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF141414),
-        icon: page._installing
-            ? const SizedBox.square(
-                dimension: 20,
-                child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF141414)),
-              )
-            : const Icon(Icons.add_rounded),
-        label: Text(page._installing ? 'Instalando…' : 'Adicionar'),
+      floatingActionButton: Padding(
+        // Acima do menu, quando ele flutua.
+        padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
+        child: FloatingActionButton.extended(
+          onPressed: page._installing ? null : page._askUrl,
+          backgroundColor: look.play,
+          foregroundColor: look.onPlay,
+          icon: page._installing
+              ? SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: look.onPlay),
+                )
+              : const Icon(Icons.add_rounded),
+          label: Text(page._installing ? 'Instalando…' : 'Adicionar'),
+        ),
       ),
       body: CustomScrollView(
         slivers: [
@@ -78,7 +83,7 @@ class _MobileAddons extends StatelessWidget {
               ),
             ),
           // Espaço para o botão flutuante não cobrir o último.
-          const SliverToBoxAdapter(child: SizedBox(height: 96)),
+          SliverToBoxAdapter(child: SizedBox(height: 96 + MediaQuery.paddingOf(context).bottom)),
         ],
       ),
     );
@@ -131,7 +136,7 @@ class _MobileAddonRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: const Color(0xFF1E1E1E),
+        color: Look.of(context).sheet,
         borderRadius: BorderRadius.circular(20),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

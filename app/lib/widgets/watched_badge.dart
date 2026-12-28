@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../player/watch_history.dart';
-import 'side_nav.dart' show accent;
+import '../util/look.dart';
 
 /// O ✓ no canto da imagem de um episódio já visto até o fim. Dentro de um [Stack].
 class WatchedBadge extends StatelessWidget {
@@ -24,7 +24,7 @@ class WatchedBadge extends StatelessWidget {
                   width: 26,
                   height: 26,
                   decoration: const BoxDecoration(color: Color(0xD9141414), shape: BoxShape.circle),
-                  child: const Icon(Icons.check_rounded, size: 18, color: accent),
+                  child: Icon(Icons.check_rounded, size: 18, color: Look.of(context).accent),
                 ),
               ),
       ),
