@@ -8,7 +8,6 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../player/account_sync.dart';
 import '../player/frame_preview.dart';
 import '../player/language_pref.dart';
-import '../player/tv_freeze.dart';
 import '../player/tv_video.dart';
 import '../player/next_episode.dart';
 import '../player/playback_metrics.dart';
@@ -108,8 +107,6 @@ class _PlayerPageState extends State<PlayerPage> {
   final _subs = <StreamSubscription<Object?>>[];
   Timer? _saveTimer;
   Timer? _decoderTimer;
-  Timer? _freezeTimer;
-  FreezeWatch? _freeze;
   bool _slowFormatWarned = false;
   bool _reported = false;
 
@@ -411,14 +408,12 @@ class _PlayerPageState extends State<PlayerPage> {
   /// pergunta pode segurar a imagem.
   void _watchDecoder() {
     if (!Device.isTv) return;
-    _watchFreezes();
     Future<void> check() async {
       try {
-        final info = await checkTvDecoder(_player);
-        if (!mounted || _closing || info == null) return;
+        final hardware = await tvDecodes(_player);
+        if (!mounted || _closing || hardware == null) return;
         _decoderTimer?.cancel();
-        _hud.decoder = info.label;
-        if (!info.hardware && !_slowFormatWarned) {
+        if (!hardware && !_slowFormatWarned) {
           _slowFormatWarned = true;
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -437,21 +432,6 @@ class _PlayerPageState extends State<PlayerPage> {
 
     _decoderTimer?.cancel();
     _decoderTimer = Timer.periodic(const Duration(seconds: 3), (_) => check());
-  }
-
-  /// TV: os números das travadas, renovados só com os controles na tela.
-  void _watchFreezes() {
-    if (_freeze != null) return;
-    final watch = _freeze = FreezeWatch(_player);
-    _freezeTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!_hud.controlsShown || _closing) return;
-      try {
-        final text = await watch.report();
-        if (mounted && !_closing) _hud.freezes = text;
-      } catch (_) {
-        // Player fechando.
-      }
-    });
   }
 
   /// Onde parou da última vez (se foi depois do começo e antes do fim).
@@ -544,8 +524,6 @@ class _PlayerPageState extends State<PlayerPage> {
     _reportMetrics();
     _metrics?.dispose();
     _saveTimer?.cancel();
-    _freezeTimer?.cancel();
-    _freeze?.dispose();
     _decoderTimer?.cancel();
     for (final sub in _subs) {
       sub.cancel();
@@ -698,8 +676,10 @@ class _LoadingView extends StatelessWidget {
         : 'Recebendo informações do torrent…';
     final details = s == null
         ? null
-        : '${s.peersSeen} encontrados  ·  ${s.peersLive} conectados  ·  ${s.seeders} seeders'
-              '${opened ? '  ·  ${s.downSpeed.toStringAsFixed(1)} MiB/s' : ''}';
+        : '${s.peersSeen} ${s.peersSeen == 1 ? 'encontrado' : 'encontrados'}  ·  '
+              '${s.peersLive} ${s.peersLive == 1 ? 'conectado' : 'conectados'}  ·  '
+              '${s.seeders} ${s.seeders == 1 ? 'seeder' : 'seeders'}'
+              '${opened ? '  ·  ${s.downSpeed.toStringAsFixed(1).replaceAll('.', ',')} MiB/s' : ''}';
     return ColoredBox(
       color: Colors.black,
       child: Stack(

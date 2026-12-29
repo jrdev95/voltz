@@ -1901,18 +1901,21 @@ class _Availability extends StatelessWidget {
     final color = colorFor(r.verdict);
     final parts = <String>[
       if (r.seeders >= 0)
-        '${r.seeders} seeders agora'
+        '${r.seeders} ${r.seeders == 1 ? 'seeder' : 'seeders'} agora'
       else if (r.announced >= 0)
-        '👤 ${r.announced} anunciados',
+        '👤 ${r.announced} ${r.announced == 1 ? 'anunciado' : 'anunciados'}',
       if (r.seeders >= 0 && r.leechers > 0) '${r.leechers} baixando',
       if (r.pastSpeedMibs != null) '${_mibs(r.pastSpeedMibs!)} MiB/s da última vez',
       if (r.pastSpeedMibs == null && r.pastFailures > 0 && r.pastSessions == 0) 'falhou antes',
       if (r.pastStallRatio != null && r.pastStallRatio! >= 0.02) 'travou antes',
     ];
     final tip = [
-      if (r.seeders >= 0) '${r.trackersKnown} trackers conhecem este torrent',
+      if (r.seeders >= 0)
+        r.trackersKnown == 1
+            ? '1 tracker conhece este torrent'
+            : '${r.trackersKnown} trackers conhecem este torrent',
       if (r.latencyMs >= 0) 'resposta mais rápida: ${r.latencyMs} ms',
-      if (r.announced >= 0) 'o addon anuncia ${r.announced} seeders',
+      if (r.announced >= 0) 'o addon anuncia ${r.announced} ${r.announced == 1 ? 'seeder' : 'seeders'}',
       if (r.pastSessions > 0) 'tocado ${r.pastSessions}x ${Device.here}',
       if (r.pastTtffMs != null)
         'começou a tocar em ${(r.pastTtffMs!.toInt() / 1000).toStringAsFixed(1)} s em média',

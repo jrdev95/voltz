@@ -250,7 +250,7 @@ class _SessionRow extends StatelessWidget {
       if (e.failed) 'não tocou',
       if (!e.failed && e.ttffMs >= 0) 'início ${_secs(e.ttffMs.toInt())}',
       if (!e.failed && e.avgSpeedMibs >= 0) '${_num(e.avgSpeedMibs)} MiB/s',
-      if (e.peakPeers > 0) '${e.peakPeers} pares',
+      if (e.peakPeers > 0) e.peakPeers == 1 ? '1 par' : '${e.peakPeers} pares',
       if (!e.failed && e.watchedMs > 0) _duration(e.watchedMs.toInt()),
       if (e.stalls > 0) '${e.stalls} ${e.stalls == 1 ? 'travada' : 'travadas'}',
     ];

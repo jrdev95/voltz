@@ -57,35 +57,12 @@ class PlayerHud extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// TV: formato e quem decodifica o vídeo.
-  String? get decoder => _decoder;
-  String? _decoder;
-
-  set decoder(String? v) {
-    if (v == _decoder) return;
-    _decoder = v;
-    notifyListeners();
-  }
-
   /// Legendas de fora do arquivo.
   SubtitleFinder? get subtitles => _subtitles;
   SubtitleFinder? _subtitles;
 
   set subtitles(SubtitleFinder? v) {
     _subtitles = v;
-    notifyListeners();
-  }
-
-  /// Os controles estão na tela (o diagnóstico da TV só trabalha com eles).
-  bool controlsShown = false;
-
-  /// TV: por que a imagem parou, se parou.
-  String? get freezes => _freezes;
-  String? _freezes;
-
-  set freezes(String? v) {
-    if (v == _freezes) return;
-    _freezes = v;
     notifyListeners();
   }
 
@@ -722,7 +699,6 @@ class _PlayerControlsState extends State<PlayerControls> {
     final show = phone
         ? _panel == null && (!_playing || _visible && !counting)
         : _visible || !_playing || _panel != null;
-    hud.controlsShown = show;
     final remaining = _duration > _position ? _duration - _position : Duration.zero;
     final safe = MediaQuery.paddingOf(context);
     _placeSubtitle(show, safe.bottom);
@@ -802,10 +778,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                       title: widget.title,
                       subtitle: widget.subtitle,
                       status: hud.status,
-                      metrics: [
-                        [?hud.metrics?.summary, ?hud.decoder].join('  ·  '),
-                        ?hud.freezes,
-                      ].join('\n'),
+                      metrics: Device.isTv ? null : hud.metrics?.summary,
                       onBack: widget.onBack,
                     ),
                   ),
@@ -1353,7 +1326,8 @@ class _StatsPill extends StatelessWidget {
       final total = s.totalBytes.toInt();
       final done = s.progressBytes.toInt();
       final percent = total > 0 ? (100 * done / total).clamp(0, 100).toStringAsFixed(0) : '0';
-      parts.addAll(['${s.peersLive} pares', '${s.downSpeed.toStringAsFixed(1)} MiB/s', '$percent%']);
+      final speed = s.downSpeed.toStringAsFixed(1).replaceAll('.', ',');
+      parts.addAll(['${s.peersLive} ${s.peersLive == 1 ? 'par' : 'pares'}', '$speed MiB/s', '$percent%']);
     }
     if (metrics != null && metrics!.isNotEmpty) parts.add(metrics!);
     if (_desktop) {

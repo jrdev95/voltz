@@ -10,19 +10,10 @@ VideoControllerConfiguration videoOutput() => Device.isTv
     ? const VideoControllerConfiguration(vo: 'mediacodec_embed', hwdec: 'mediacodec')
     : const VideoControllerConfiguration();
 
-/// Quem está decodificando o vídeo, para o painel de números do player.
-class DecoderInfo {
-  const DecoderInfo(this.label, {required this.hardware});
-
-  /// "HEVC 3840×2160 · decodificador da TV".
-  final String label;
-  final bool hardware;
-}
-
 /// Confere se o decodificador da TV assumiu o vídeo. Sem ele, a saída direta
 /// não mostra imagem nenhuma: volta para a saída comum, mais lenta, que
-/// aceita qualquer formato.
-Future<DecoderInfo?> checkTvDecoder(Player player) async {
+/// aceita qualquer formato. `null`: ainda não dá para saber.
+Future<bool?> tvDecodes(Player player) async {
   final mpv = player.platform;
   if (!Device.isTv || mpv is! NativePlayer) return null;
   final format = await mpv.getProperty('video-format');
@@ -42,10 +33,5 @@ Future<DecoderInfo?> checkTvDecoder(Player player) async {
     await mpv.setProperty('hwdec', 'no');
     await mpv.setProperty('vo', 'gpu');
   }
-  final w = player.state.width, h = player.state.height;
-  final size = w == null || h == null ? '' : ' $w×$h';
-  return DecoderInfo(
-    '${format.toUpperCase()}$size · ${hardware ? 'decodificador da TV' : 'processador'}',
-    hardware: hardware,
-  );
+  return hardware;
 }
