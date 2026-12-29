@@ -3,9 +3,9 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../util/tv_text.dart';
 import 'common.dart';
 import 'focus_tile.dart';
-import 'panel.dart';
 import 'side_nav.dart' show NavItem, accent;
 import 'voltz_mark.dart';
 import 'voltz_word.dart';
@@ -138,32 +138,43 @@ class TvNavState extends State<TvNav> {
   final _menu = GlobalKey<TvMenuState>();
   bool _focused = false;
   bool _editing = false; // teclado na busca
-  late final _field = FocusNode()..addListener(_onField);
+  final _bar = GlobalKey(); // onde o campo do teclado se encaixa
   bool _called = false; // o Voltar pediu o menu: aparece antes de receber o foco
 
   bool get focused => _focused;
 
-  @override
-  void dispose() {
-    _field.dispose();
-    super.dispose();
-  }
-
-  void _onField() {
-    if (!_field.hasFocus && _editing) setState(() => _editing = false);
-  }
-
   void _edit() {
+    final bar = _bar.currentContext;
+    if (bar == null) return;
     setState(() => _editing = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _field.requestFocus();
-    });
+    TvText.edit(
+      bar,
+      text: widget.search.text,
+      hint: 'Buscar ou colar link',
+      search: true,
+      onChanged: (t) {
+        widget.search.text = t;
+        widget.onTyping(t);
+      },
+      onSubmitted: (t) {
+        if (t.trim().isEmpty) return; // vazio, continua no campo
+        stopEditing();
+        widget.onSubmit(t);
+      },
+      onClosed: () {
+        if (!mounted) return;
+        setState(() => _editing = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _menu.currentState?.nodeAt(0).requestFocus();
+        });
+      },
+    );
   }
 
   /// Fecha o teclado e deixa o foco na barra. `false` se não estava digitando.
   bool stopEditing() {
     if (!_editing) return false;
-    _menu.currentState?.nodeAt(0).requestFocus();
+    TvText.close();
     return true;
   }
 
@@ -193,8 +204,7 @@ class TvNavState extends State<TvNav> {
         : k == LogicalKeyboardKey.arrowRight
         ? 1
         : 0;
-    // Digitando, as setas para o lado movem o cursor.
-    if (step == 0 || _editing) return KeyEventResult.ignored;
+    if (step == 0) return KeyEventResult.ignored;
     _menu.currentState?.move(step);
     return KeyEventResult.handled;
   }
@@ -202,7 +212,7 @@ class TvNavState extends State<TvNav> {
   @override
   Widget build(BuildContext context) {
     final bg = Theme.of(context).scaffoldBackgroundColor;
-    final hidden = widget.hidden && !_focused && !_called;
+    final hidden = widget.hidden && !_focused && !_called && !_editing;
     return ExcludeFocus(
       excluding: hidden,
       child: Focus(
@@ -257,6 +267,7 @@ class TvNavState extends State<TvNav> {
 
   Widget _searchBar(FocusNode node, VoidCallback onFocus, bool hidden) {
     return SizedBox(
+      key: _bar,
       width: TvNav._searchWidth,
       height: 44,
       child: Stack(
@@ -272,7 +283,7 @@ class TvNavState extends State<TvNav> {
                 child: const SizedBox.expand(),
               ),
             ),
-          // Fica por baixo do campo: ao terminar de digitar, o foco volta aqui.
+          // Digitando, o campo do Android fica por cima (ver [TvText]).
           ListenableBuilder(
             listenable: widget.search,
             builder: (context, _) => FocusTile(
@@ -299,44 +310,10 @@ class TvNavState extends State<TvNav> {
               ),
             ),
           ),
-          if (_editing)
-            TvFieldKeys(
-              isEmpty: () => widget.search.text.isEmpty,
-              child: TextField(
-                controller: widget.search,
-                focusNode: _field,
-                autocorrect: false,
-                textInputAction: TextInputAction.search,
-                onChanged: widget.onTyping,
-                onEditingComplete: () {}, // vazio, continua no campo
-                onSubmitted: (t) {
-                  if (t.trim().isEmpty) return;
-                  stopEditing();
-                  widget.onSubmit(t);
-                },
-                style: const TextStyle(fontSize: 15),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Buscar ou colar link',
-                  filled: true,
-                  fillColor: const Color(0xFF2C2C2C),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  prefixIconConstraints: const BoxConstraints(minWidth: 50, minHeight: 44),
-                  prefixIcon: const Icon(Icons.search_rounded, size: 22, color: Colors.white60),
-                  enabledBorder: _fieldBorder,
-                  focusedBorder: _fieldBorder,
-                ),
-              ),
-            ),
         ],
       ),
     );
   }
-
-  static final _fieldBorder = OutlineInputBorder(
-    borderRadius: BorderRadius.circular(22),
-    borderSide: const BorderSide(color: Colors.white, width: 2),
-  );
 
   /// Só o ícone; o nome aparece ao lado quando o controle está nele.
   Widget _item(int i, FocusNode node, VoidCallback onFocus) {

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../util/fonts.dart';
 import '../util/device.dart';
 import '../util/look.dart';
+import '../util/tv_text.dart';
 import 'focus_tile.dart';
 
 /// Abre uma janela do app: no celular em pé, um painel que sobe de baixo, perto
@@ -197,33 +200,94 @@ Future<T?> _menu<T>(BuildContext context, List<AppOption<T>> options, Offset? at
   );
 }
 
-/// Teclas do controle num campo de texto (na TV; fora dela não muda nada).
-///
-/// OK num campo vazio abre o teclado, em vez de "concluir" sem nada escrito.
-class TvFieldKeys extends StatelessWidget {
-  const TvFieldKeys({super.key, required this.isEmpty, required this.child});
+/// TV: campo de texto de um painel. OK abre o teclado da TV sobre ele.
+class TvInput extends StatefulWidget {
+  const TvInput({
+    super.key,
+    required this.controller,
+    required this.hint,
+    this.kind = 'text',
+    this.onChanged,
+    required this.onSubmitted,
+  });
 
-  final bool Function() isEmpty;
-  final Widget child;
+  final TextEditingController controller;
+  final String hint;
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
-    final field = FocusManager.instance.primaryFocus;
-    // O botão de colar fica dentro do campo e tem o próprio OK.
-    if (field?.context?.findAncestorWidgetOfExactType<EditableText>() == null) return KeyEventResult.ignored;
-    final k = e.logicalKey;
-    final select = k == LogicalKeyboardKey.select || k == LogicalKeyboardKey.gameButtonA;
-    if (select || k == LogicalKeyboardKey.enter) {
-      if (e is! KeyDownEvent || !select && !isEmpty()) return KeyEventResult.ignored;
-      SystemChannels.textInput.invokeMethod<void>('TextInput.show');
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
+  /// "text", "url" ou "number".
+  final String kind;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String> onSubmitted;
+
+  @override
+  State<TvInput> createState() => _TvInputState();
+}
+
+class _TvInputState extends State<TvInput> {
+  final _node = FocusNode();
+  Timer? _opening;
+
+  @override
+  void initState() {
+    super.initState();
+    // Já abre digitando, depois de o painel assentar no lugar.
+    _opening = Timer(const Duration(milliseconds: 350), _edit);
   }
 
   @override
-  Widget build(BuildContext context) => !Device.isTv
-      ? child
-      : Focus(canRequestFocus: false, skipTraversal: true, onKeyEvent: _onKey, child: child);
+  void dispose() {
+    _opening?.cancel();
+    _node.dispose();
+    super.dispose();
+  }
+
+  void _edit() {
+    if (!mounted) return;
+    TvText.edit(
+      context,
+      text: widget.controller.text,
+      hint: widget.hint,
+      radius: 12,
+      kind: widget.kind,
+      onChanged: (t) {
+        widget.controller.text = t;
+        widget.onChanged?.call(t);
+      },
+      onSubmitted: (t) {
+        TvText.close();
+        widget.onSubmitted(t);
+      },
+      onClosed: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _node.requestFocus();
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 52,
+    child: ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) => FocusTile(
+        focusNode: _node,
+        autofocus: true,
+        onTap: _edit,
+        color: Colors.white.withValues(alpha: 0.08),
+        builder: (_, c) {
+          final empty = widget.controller.text.isEmpty;
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              empty ? widget.hint : widget.controller.text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 15, color: empty ? c.muted : c.fg),
+            ),
+          );
+        },
+      ),
+    ),
+  );
 }
 
 /// TV: um aviso já abre com um botão em foco (o primeiro, que é o que não muda
@@ -331,28 +395,43 @@ Future<String?> askText(
   String action = 'Salvar',
 }) {
   var text = initial;
+  // Vazio, não há o que confirmar.
+  void submit(BuildContext context, String v) {
+    if (v.trim().isNotEmpty || initial.isNotEmpty) Navigator.pop(context, v.trim());
+  }
+
+  final typed = TextEditingController(text: initial);
   return showPanel<String>(
     context: context,
     builder: (context) => AppPanel(
       title: Text(title),
       content: Padding(
         padding: const EdgeInsets.only(top: 8),
-        child: TvFieldKeys(
-          isEmpty: () => text.isEmpty,
-          child: TextFormField(
-            initialValue: initial,
-            autofocus: true,
-            keyboardType: number ? TextInputType.number : TextInputType.text,
-            inputFormatters: [if (number) FilteringTextInputFormatter.digitsOnly],
-            decoration: InputDecoration(labelText: label, helperText: help, helperMaxLines: 2),
-            onChanged: (v) => text = v,
-            onEditingComplete: () {}, // continua no campo se não fechar
-            onFieldSubmitted: (v) {
-              // Vazio, não há o que confirmar.
-              if (v.trim().isNotEmpty || initial.isNotEmpty) Navigator.pop(context, v.trim());
-            },
-          ),
-        ),
+        child: Device.isTv
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: [
+                  TvInput(
+                    controller: typed,
+                    hint: label,
+                    kind: number ? 'number' : 'text',
+                    onChanged: (v) => text = v,
+                    onSubmitted: (v) => submit(context, v),
+                  ),
+                  if (help != null) Text(help, style: const TextStyle(fontSize: 13, color: Colors.white60)),
+                ],
+              )
+            : TextFormField(
+                controller: typed,
+                autofocus: true,
+                keyboardType: number ? TextInputType.number : TextInputType.text,
+                inputFormatters: [if (number) FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(labelText: label, helperText: help, helperMaxLines: 2),
+                onChanged: (v) => text = v,
+                onEditingComplete: () {}, // continua no campo se não fechar
+                onFieldSubmitted: (v) => submit(context, v),
+              ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),

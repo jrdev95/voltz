@@ -14,6 +14,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var updater: AppInstaller? = null
+    private var typing: TvTextInput? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -40,11 +41,14 @@ class MainActivity : FlutterActivity() {
                 }
             }
         updater = AppInstaller(this, flutterEngine.dartExecutor.binaryMessenger)
+        if (isTv()) typing = TvTextInput(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onDestroy() {
         updater?.close()
         updater = null
+        typing?.close(tell = false)
+        typing = null
         super.onDestroy()
     }
 

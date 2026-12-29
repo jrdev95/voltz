@@ -121,9 +121,15 @@ class _AddonsPageState extends State<AddonsPage> {
           children: [
             const Text('Cole o endereço do addon. São os mesmos usados no Stremio.'),
             const SizedBox(height: 16),
-            TvFieldKeys(
-              isEmpty: () => _controller.text.isEmpty,
-              child: TextField(
+            if (Device.isTv)
+              TvInput(
+                controller: _controller,
+                hint: 'https://…/manifest.json',
+                kind: 'url',
+                onSubmitted: (_) => confirm(context),
+              )
+            else
+              TextField(
                 controller: _controller,
                 autofocus: true,
                 autocorrect: false,
@@ -143,7 +149,6 @@ class _AddonsPageState extends State<AddonsPage> {
                 onEditingComplete: () {}, // continua no campo se não fechar
                 onSubmitted: (_) => confirm(context),
               ),
-            ),
           ],
         ),
         actions: [
