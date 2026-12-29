@@ -14,12 +14,19 @@ use tokio::task::JoinSet;
 use url::Url;
 
 use crate::model::{
-    CatalogResponse, Manifest, Meta, MetaPreview, MetaResponse, Stream, StreamResponse,
+    CatalogResponse, Manifest, Meta, MetaPreview, MetaResponse, Stream, StreamResponse, Subtitle,
+    SubtitleResponse,
 };
 use crate::safety::{check_url, is_internal, NetPolicy, SafeResolver, SafetyError};
 
 /// Addon oficial de metadados (capas, sinopses, temporadas). Vem instalado.
 pub const CINEMETA_URL: &str = "https://v3-cinemeta.strem.io/manifest.json";
+
+/// Addon oficial de legendas do Stremio. Vem instalado.
+pub const OPENSUBTITLES_URL: &str = "https://opensubtitles-v3.strem.io/manifest.json";
+
+/// Uma legenda de texto passa longe disso.
+const MAX_SUBTITLE_BYTES: usize = 4 << 20;
 
 /// Caracteres codificados num pedaço do caminho. `:` fica como está
 /// (`tt0944947:1:2` é o formato de episódio que todo addon espera).
@@ -262,11 +269,68 @@ impl AddonClient {
         results.into_iter().map(|(_, a, r)| (a, r)).collect()
     }
 
+    /// Legendas de todos os addons compatíveis, em paralelo, na ordem de
+    /// instalação. Addon lento ou quebrado só fica de fora. `extra` ajuda a achar
+    /// a legenda feita para este arquivo (`videoHash`, `videoSize`, `filename`).
+    pub async fn subtitles_from_all(
+        &self,
+        addons: &[Addon],
+        kind: &str,
+        id: &str,
+        extra: &[(&str, &str)],
+    ) -> Vec<(Addon, Vec<Subtitle>)> {
+        let mut tasks = JoinSet::new();
+        for (i, addon) in addons.iter().enumerate() {
+            if !addon.manifest.supports("subtitles", kind, id) {
+                continue;
+            }
+            let Ok(url) = resource_url(&addon.base, "subtitles", kind, id, extra) else {
+                continue;
+            };
+            let (client, addon) = (self.clone(), addon.clone());
+            tasks.spawn(async move {
+                let found = client
+                    .get_json::<SubtitleResponse>(url, client.cfg.timeout)
+                    .await
+                    .map(|r| r.subtitles)
+                    .unwrap_or_default();
+                let list = found
+                    .into_iter()
+                    .filter_map(|v| serde_json::from_value(v).ok())
+                    .collect();
+                (i, addon, list)
+            });
+        }
+        let mut results = Vec::with_capacity(tasks.len());
+        while let Some(joined) = tasks.join_next().await {
+            results.extend(joined.ok());
+        }
+        results.sort_by_key(|(i, ..)| *i);
+        results.into_iter().map(|(_, a, l)| (a, l)).collect()
+    }
+
+    /// Baixa o arquivo de uma legenda, com as mesmas proteções dos addons.
+    pub async fn subtitle_file(&self, url: &str) -> Result<Vec<u8>, AddonError> {
+        let url = Url::parse(url).map_err(|e| AddonError::BadUrl(e.to_string()))?;
+        self.get_bytes(url, self.cfg.timeout, MAX_SUBTITLE_BYTES)
+            .await
+    }
+
     async fn get_json<T: DeserializeOwned>(
         &self,
         url: Url,
         timeout: Duration,
     ) -> Result<T, AddonError> {
+        let body = self.get_bytes(url, timeout, self.cfg.max_bytes).await?;
+        serde_json::from_slice(&body).map_err(|e| AddonError::Json(e.to_string()))
+    }
+
+    async fn get_bytes(
+        &self,
+        url: Url,
+        timeout: Duration,
+        max: usize,
+    ) -> Result<Vec<u8>, AddonError> {
         check_url(&url, self.cfg.policy)?;
         let host = url.host_str().unwrap_or_default().to_owned();
         let net = |e: reqwest::Error| {
@@ -306,7 +370,6 @@ impl AddonClient {
         if !status.is_success() {
             return Err(AddonError::Status(status.as_u16()));
         }
-        let max = self.cfg.max_bytes;
         if response.content_length().is_some_and(|n| n > max as u64) {
             return Err(AddonError::TooLarge(max));
         }
@@ -317,7 +380,7 @@ impl AddonClient {
             }
             body.extend_from_slice(&chunk);
         }
-        serde_json::from_slice(&body).map_err(|e| AddonError::Json(e.to_string()))
+        Ok(body)
     }
 }
 

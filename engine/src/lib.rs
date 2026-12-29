@@ -110,6 +110,9 @@ pub struct Snapshot {
     pub total_bytes: u64,
 }
 
+/// Uma legenda de texto passa longe disso.
+const MAX_SUBTITLE_BYTES: u64 = 4 << 20;
+
 /// Quanto se baixa por vez para uma prévia: um quadro chave costuma caber.
 const PREVIEW_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -283,6 +286,72 @@ impl Engine {
         }
     }
 
+    /// Legendas soltas que vieram no torrent para o vídeo `video`: índice e nome.
+    pub fn subtitle_files(&self, hash: &InfoHash, video: usize) -> Vec<(usize, String)> {
+        self.handle(hash)
+            .and_then(|h| file_list(&h).ok())
+            .map(|files| pick_subtitles(&files, video))
+            .unwrap_or_default()
+    }
+
+    /// Baixa e lê uma dessas legendas. O vídeo continua baixando junto.
+    pub async fn read_subtitle(
+        &self,
+        hash: &InfoHash,
+        video: usize,
+        file: usize,
+        timeout: Duration,
+    ) -> anyhow::Result<Vec<u8>> {
+        let handle = self.handle(hash).context("o torrent já foi fechado")?;
+        let len = file_list(&handle)?.get(file).map_or(0, |f| f.1);
+        if len == 0 || len > MAX_SUBTITLE_BYTES {
+            bail!("a legenda não tem um tamanho aceitável ({len} bytes)");
+        }
+        self.session
+            .update_only_files(&handle, &[video, file].into())
+            .await?;
+        let mut data = Vec::with_capacity(len as usize);
+        let read = async {
+            let stream = handle.stream_with(file, None, false).await?;
+            stream
+                .take(MAX_SUBTITLE_BYTES)
+                .read_to_end(&mut data)
+                .await?;
+            anyhow::Ok(())
+        };
+        tokio::time::timeout(timeout, read)
+            .await
+            .context("a legenda do torrent demorou demais")??;
+        Ok(data)
+    }
+
+    /// Código do vídeo no OpenSubtitles, que acha a legenda feita para este mesmo
+    /// arquivo. Pede só o começo e o fim dele; quase sempre o player já os leu.
+    /// `None` se demorar: sem ele, a busca vale pelo nome.
+    pub async fn video_hash(
+        &self,
+        hash: &InfoHash,
+        video: usize,
+        timeout: Duration,
+    ) -> Option<String> {
+        let handle = self.handle(hash)?;
+        let len = file_list(&handle).ok()?.get(video)?.1;
+        if len < HASH_CHUNK * 2 {
+            return None;
+        }
+        let read = async {
+            let mut file = handle.stream_with(video, Some(HASH_CHUNK), false).await?;
+            let mut head = vec![0; HASH_CHUNK as usize];
+            file.read_exact(&mut head).await?;
+            file.seek(std::io::SeekFrom::Start(len - HASH_CHUNK))
+                .await?;
+            let mut tail = vec![0; HASH_CHUNK as usize];
+            file.read_exact(&mut tail).await?;
+            anyhow::Ok(open_subtitles_hash(len, &head, &tail))
+        };
+        tokio::time::timeout(timeout, read).await.ok()?.ok()
+    }
+
     pub fn snapshot(&self, hash: &InfoHash) -> Option<Snapshot> {
         let handle = self.handle(hash)?;
         let stats = handle.stats();
@@ -427,9 +496,141 @@ pub fn pick_video_file(files: &[(String, u64)]) -> Option<usize> {
     largest(true).or_else(|| largest(false))
 }
 
+/// "S01E05", "1x05" → (1, 5).
+fn episode_of(name: &str) -> Option<(u32, u32)> {
+    let text = name.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+    let number = |from: usize| {
+        let end = (from..bytes.len())
+            .find(|&i| !bytes[i].is_ascii_digit())
+            .unwrap_or(bytes.len());
+        (end > from && end - from <= 3).then(|| (text[from..end].parse::<u32>().ok(), end))
+    };
+    (0..bytes.len()).find_map(|i| {
+        let boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if !boundary {
+            return None;
+        }
+        let (first, mark) = if bytes[i] == b's' {
+            (i + 1, b'e')
+        } else {
+            (i, b'x')
+        };
+        let (season, end) = number(first)?;
+        if bytes.get(end) != Some(&mark) {
+            return None;
+        }
+        Some((season?, number(end + 1)?.0?))
+    })
+}
+
+/// As legendas de texto que são do vídeo `video`. Com vários vídeos no torrent,
+/// só as que trazem o nome dele (no arquivo ou na pasta) ou o mesmo episódio.
+pub fn pick_subtitles(files: &[(String, u64)], video: usize) -> Vec<(usize, String)> {
+    let ext = |name: &str| {
+        name.rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let is_video = |name: &str| VIDEO_EXT.contains(&ext(name).as_str());
+    let Some((target, _)) = files.get(video) else {
+        return Vec::new();
+    };
+    let base = target.rsplit(['/', '\\']).next().unwrap_or(target);
+    let stem = base
+        .rsplit_once('.')
+        .map_or(base, |(s, _)| s)
+        .to_ascii_lowercase();
+    // Amostras não contam como outro vídeo.
+    let alone = files
+        .iter()
+        .filter(|(n, _)| is_video(n) && !n.to_ascii_lowercase().contains("sample"))
+        .count()
+        <= 1;
+    let episode = episode_of(base);
+    files
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, len))| {
+            matches!(ext(name).as_str(), "srt" | "ass" | "ssa" | "vtt")
+                && (1..=MAX_SUBTITLE_BYTES).contains(len)
+        })
+        .filter(|(_, (name, _))| {
+            let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+            alone
+                || name.to_ascii_lowercase().contains(&stem)
+                || episode.is_some() && episode_of(file) == episode
+        })
+        .map(|(i, (name, _))| (i, name.clone()))
+        .take(40)
+        .collect()
+}
+
+/// Quanto do começo e do fim do vídeo entra em [`open_subtitles_hash`].
+const HASH_CHUNK: u64 = 64 * 1024;
+
+/// Tamanho do arquivo + soma, de 8 em 8 bytes, dos primeiros e dos últimos 64 KiB.
+pub fn open_subtitles_hash(len: u64, head: &[u8], tail: &[u8]) -> String {
+    let sum = head
+        .chunks_exact(8)
+        .chain(tail.chunks_exact(8))
+        .map(|b| u64::from_le_bytes(b.try_into().expect("8 bytes")))
+        .fold(len, u64::wrapping_add);
+    format!("{sum:016x}")
+}
+
 #[cfg(test)]
 mod tests {
-    use super::pick_video_file;
+    use super::{episode_of, open_subtitles_hash, pick_subtitles, pick_video_file};
+
+    #[test]
+    fn codigo_do_opensubtitles() {
+        let zeros = [0u8; 16];
+        assert_eq!(
+            open_subtitles_hash(734_003_200, &zeros, &zeros),
+            "000000002bc00000"
+        );
+        // Bytes de trás para a frente (little-endian) e soma que dá a volta.
+        let one = [1, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(open_subtitles_hash(2, &one, &one), "0000000000000004");
+        assert_eq!(open_subtitles_hash(2, &[0xff; 8], &one), "0000000000000002");
+    }
+
+    #[test]
+    fn legendas_de_um_filme_e_de_um_episodio() {
+        let film = f(&[
+            ("Filme/Filme.mkv", 4_000),
+            ("Filme/Subs/2_English.srt", 60),
+            ("Filme/Filme.pt-BR.srt", 60),
+            ("Filme/sample.mkv", 10),
+            ("Filme/leia.txt", 1),
+        ]);
+        let got: Vec<_> = pick_subtitles(&film, 0).into_iter().map(|s| s.0).collect();
+        assert_eq!(got, [1, 2]);
+
+        let season = f(&[
+            ("S/Serie.S01E01.mkv", 4_000),
+            ("S/Serie.S01E02.mkv", 4_000),
+            ("S/Serie.S01E01.srt", 60),
+            ("S/legendas/serie 1x02 pt.srt", 60),
+            ("S/Subs/Serie.S01E02/3_Portuguese.srt", 60),
+            ("S/extra.srt", 60),
+        ]);
+        let got: Vec<_> = pick_subtitles(&season, 1)
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        assert_eq!(got, [3, 4]);
+        assert!(pick_subtitles(&season, 99).is_empty());
+    }
+
+    #[test]
+    fn numero_do_episodio() {
+        assert_eq!(episode_of("Serie.S01E05.1080p"), Some((1, 5)));
+        assert_eq!(episode_of("serie 2x13 final"), Some((2, 13)));
+        assert_eq!(episode_of("Filme.1920x1080.x264"), None);
+        assert_eq!(episode_of("Filme 2024 DTS5.1"), None);
+    }
 
     fn f(list: &[(&str, u64)]) -> Vec<(String, u64)> {
         list.iter().map(|(n, l)| (n.to_string(), *l)).collect()

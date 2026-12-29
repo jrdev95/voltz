@@ -321,3 +321,42 @@ async fn catalogo_lento_tem_mais_tempo_que_stream() {
         "stream: 600 ms > 300 ms"
     );
 }
+
+#[tokio::test]
+async fn legendas_de_varios_addons() {
+    let subs = |id: &str| {
+        format!(
+            r#"{{"id":"{id}","version":"1.0.0","name":"{id}","resources":["subtitles"],
+                "types":["movie","series"],"idPrefixes":["tt"],"catalogs":[]}}"#
+        )
+    };
+    let good = serve(vec![
+        ("/manifest.json", ok(&subs("bom"))),
+        (
+            "/subtitles/series/tt1:1:2/filename=Serie.mkv&videoSize=99.json",
+            ok(r#"{"subtitles":[
+                {"id":"1","url":"https://x.example/1.srt","lang":"pob","SubEncoding":"UTF-8"},
+                {"sem_url":true},
+                {"id":7,"url":"https://x.example/2.srt","lang":"eng"}]}"#),
+        ),
+        ("/legenda.srt", ok("1\n00:00:01,000 --> 00:00:02,000\nOi\n")),
+    ])
+    .await;
+    let broken = serve(vec![("/manifest.json", ok(&subs("quebrado")))]).await;
+    let c = client(2000);
+    let addons = [
+        c.install(&broken.url("/manifest.json")).await.unwrap(),
+        c.install(&good.url("/manifest.json")).await.unwrap(),
+    ];
+    let extra = [("filename", "Serie.mkv"), ("videoSize", "99")];
+    let found = c
+        .subtitles_from_all(&addons, "series", "tt1:1:2", &extra)
+        .await;
+    assert_eq!(found.len(), 2);
+    assert!(found[0].1.is_empty());
+    let langs: Vec<_> = found[1].1.iter().map(|s| s.lang.as_str()).collect();
+    assert_eq!(langs, ["pob", "eng"]);
+
+    let file = c.subtitle_file(&good.url("/legenda.srt")).await.unwrap();
+    assert!(String::from_utf8(file).unwrap().contains("-->"));
+}

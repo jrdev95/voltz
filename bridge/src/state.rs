@@ -142,7 +142,7 @@ pub(crate) async fn updater_with_list() -> anyhow::Result<Arc<TrackerUpdater>> {
 // ---------- Addons ----------
 
 use tokio::sync::Mutex;
-use trackerboost_addons::{AddonClient, ClientConfig, Registry, CINEMETA_URL};
+use trackerboost_addons::{AddonClient, ClientConfig, Registry, CINEMETA_URL, OPENSUBTITLES_URL};
 
 /// Versões do conjunto de addons de fábrica:
 /// 1 = Cinemeta.
@@ -151,7 +151,9 @@ use trackerboost_addons::{AddonClient, ClientConfig, Registry, CINEMETA_URL};
 ///     catálogo e por título; estabilidade vale mais que o idioma. Quem estava
 ///     na versão 2 tem o TMDB removido uma vez (instalar de novo pela aba
 ///     Addons continua possível, e aí ele fica).
-const DEFAULTS_VERSION: u32 = 3;
+/// 4 = + OpenSubtitles, o addon de legendas do Stremio. Quem remover não o vê
+///     voltar.
+const DEFAULTS_VERSION: u32 = 4;
 
 /// Id do addon TMDB instalado de fábrica na versão 2.
 const TMDB_ADDON_ID: &str = "tmdb-addon";
@@ -199,8 +201,14 @@ pub(crate) async fn registry() -> anyhow::Result<&'static Mutex<Registry>> {
                 }
             }
         }
-        if (1..DEFAULTS_VERSION).contains(&guard.defaults_version()) {
-            guard.set_defaults_version(DEFAULTS_VERSION).await?;
+        if (1..3).contains(&guard.defaults_version()) {
+            guard.set_defaults_version(3).await?;
+        }
+        if guard.defaults_version() == 3 {
+            if let Ok(subtitles) = client.install(OPENSUBTITLES_URL).await {
+                guard.add(subtitles).await?;
+                guard.set_defaults_version(DEFAULTS_VERSION).await?;
+            }
         }
     }
     Ok(reg)

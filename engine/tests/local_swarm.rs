@@ -200,6 +200,8 @@ async fn segundo_episodio_do_mesmo_torrent() {
     let second: Vec<u8> = content().iter().map(|b| b ^ 0x5a).collect();
     std::fs::write(season.join("S01E01.mp4"), content()).unwrap();
     std::fs::write(season.join("S01E02.mp4"), &second).unwrap();
+    let subtitle = "1\n00:00:01,000 --> 00:00:02,000\nNão é?\n".repeat(9000);
+    std::fs::write(season.join("legenda.S01E02.pt-BR.srt"), &subtitle).unwrap();
     let created = create_torrent(
         &season,
         CreateTorrentOptions {
@@ -274,6 +276,25 @@ async fn segundo_episodio_do_mesmo_torrent() {
         assert_eq!(next.file_idx, 1);
         let selected = engine.snapshot(&next.hash).unwrap().total_bytes;
         assert!(selected < 2 * SIZE as u64, "só um episódio selecionado");
+        // A legenda solta do episódio, pedida com o vídeo ainda por baixar.
+        let found = engine.subtitle_files(&next.hash, next.file_idx);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let text = engine
+            .read_subtitle(&next.hash, 1, found[0].0, Duration::from_secs(30))
+            .await
+            .unwrap();
+        assert!(text == subtitle.as_bytes(), "a legenda veio diferente");
+        // O código do vídeo, também antes de ele estar baixado.
+        let code = engine
+            .video_hash(&next.hash, 1, Duration::from_secs(30))
+            .await;
+        let edge = 64 * 1024;
+        let expected = trackerboost_engine::open_subtitles_hash(
+            second.len() as u64,
+            &second[..edge],
+            &second[second.len() - edge..],
+        );
+        assert_eq!(code, Some(expected));
         let body = tokio::time::timeout(Duration::from_secs(60), async {
             let r = http.get(&next.stream_url).send().await.unwrap();
             r.bytes().await.unwrap()

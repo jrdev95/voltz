@@ -10,6 +10,8 @@ import '../player/frame_preview.dart';
 import '../player/next_episode.dart';
 import '../player/playback_metrics.dart';
 import '../player/skip_times.dart';
+import '../player/subtitle_finder.dart';
+import '../player/subtitle_order.dart';
 import '../player/tracks.dart';
 import '../player/video_prefs.dart';
 import '../src/rust/api/player.dart' as engine;
@@ -62,6 +64,15 @@ class PlayerHud extends ChangeNotifier {
   set decoder(String? v) {
     if (v == _decoder) return;
     _decoder = v;
+    notifyListeners();
+  }
+
+  /// Legendas de fora do arquivo.
+  SubtitleFinder? get subtitles => _subtitles;
+  SubtitleFinder? _subtitles;
+
+  set subtitles(SubtitleFinder? v) {
+    _subtitles = v;
     notifyListeners();
   }
 
@@ -957,6 +968,7 @@ class _PlayerControlsState extends State<PlayerControls> {
                             onClose: _closePanel,
                             subDelayMs: _subDelayMs,
                             onSubDelay: _setSubDelay,
+                            finder: hud.subtitles,
                           ),
                         ),
                       ),
@@ -1901,8 +1913,11 @@ class _SidePanel extends StatelessWidget {
     required this.onClose,
     required this.subDelayMs,
     required this.onSubDelay,
+    required this.finder,
   });
 
+  /// Legendas de fora do arquivo. `null` até o vídeo aparecer.
+  final SubtitleFinder? finder;
   final int subDelayMs;
   final ValueChanged<int> onSubDelay;
   final _Panel panel;
@@ -2031,43 +2046,81 @@ class _SidePanel extends StatelessWidget {
           },
         );
       case _Panel.subtitles:
-        return _PlayingTrack(
+        // Montada de novo a cada aviso: a mesma lista não se redesenharia.
+        Widget list() => _PlayingTrack(
           player: player,
           kind: 'sub',
           builder: (context, playing) {
             final current = player.state.track.subtitle;
-            final tracks = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+            final tracks = player.state.tracks.subtitle
+                .where((t) => t.id != 'auto' && t.id != 'no' && t.title != SubtitleFinder.mark)
+                .toList();
+            final finder = this.finder;
+            final outside = finder?.found ?? const [];
+            final many = <String, int>{};
             return _OptionList(
-              empty: 'Este arquivo não tem legendas embutidas.',
-              showEmptyWhen: tracks.isEmpty,
+              empty: finder != null && finder.searching
+                  ? 'Procurando legendas…'
+                  : 'Nenhuma legenda encontrada para este vídeo.',
+              showEmptyWhen: tracks.isEmpty && outside.isEmpty,
               options: [
                 _Option(
                   label: 'Sem legenda',
                   selected: current.id == 'no',
                   onTap: () => player.setSubtitleTrack(SubtitleTrack.no()),
                 ),
-                if (tracks.isNotEmpty)
+                if (tracks.isNotEmpty || outside.isNotEmpty)
                   _Option(
                     label: 'Automática',
                     hint: switch (tracks.where((t) => current.id == 'auto' && t.id == playing).firstOrNull) {
                       final t? => 'Agora: ${trackLabel(t.language, t.title, t.id).name}',
-                      null => 'Português, se o arquivo tiver',
+                      null => 'Português, quando o áudio não for',
                     },
                     selected: current.id == 'auto',
-                    onTap: () => player.setSubtitleTrack(SubtitleTrack.auto()),
+                    onTap: () async {
+                      await player.setSubtitleTrack(SubtitleTrack.auto());
+                      await finder?.auto();
+                    },
                   ),
                 for (final t in tracks)
                   _Option.track(
-                    trackLabel(t.language, t.title, t.id),
+                    switch (trackLabel(t.language, t.title, t.id)) {
+                      final label when isPictureSubtitle(t.codec) => (
+                        name: label.name,
+                        detail: Device.isTv ? 'Em imagem: esta TV não mostra' : 'Em imagem',
+                      ),
+                      final label => label,
+                    },
                     selected: t.id == current.id,
                     onTap: () => player.setSubtitleTrack(t),
+                  ),
+                for (final s in outside)
+                  _Option(
+                    label: languageName(subtitleLanguage(s.lang)) ?? 'Idioma não informado',
+                    hint: s == finder!.loading
+                        ? 'Baixando…'
+                        : s == finder.failed
+                        ? 'Não abriu: ${finder.error}'
+                        : s.fileIdx != null
+                        ? 'Do torrent: ${s.source}'
+                        : '${s.source} · ${many.update('${s.lang} ${s.source}', (n) => n + 1, ifAbsent: () => 1)}',
+                    selected: s == finder.chosen,
+                    onTap: () => finder.pick(s),
                   ),
               ],
               footer: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (tracks.isNotEmpty && current.id != 'no')
+                  if (finder != null && finder.searching && tracks.isNotEmpty)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(14, 6, 14, 10),
+                      child: Text(
+                        'Procurando mais legendas…',
+                        style: TextStyle(color: Colors.white60, fontSize: 13),
+                      ),
+                    ),
+                  if ((tracks.isNotEmpty || outside.isNotEmpty) && current.id != 'no')
                     _DelayControl(ms: subDelayMs, onChanged: onSubDelay),
                   if (_smallMenus)
                     FocusTile(
@@ -2098,6 +2151,7 @@ class _SidePanel extends StatelessWidget {
             );
           },
         );
+        return finder == null ? list() : ListenableBuilder(listenable: finder!, builder: (_, _) => list());
       case _Panel.style:
         return _StyleEditor(prefs: prefs, onPrefs: onPrefs);
       case _Panel.screen:

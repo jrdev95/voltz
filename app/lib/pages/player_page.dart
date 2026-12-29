@@ -13,6 +13,7 @@ import '../player/tv_video.dart';
 import '../player/next_episode.dart';
 import '../player/playback_metrics.dart';
 import '../player/skip_times.dart';
+import '../player/subtitle_finder.dart';
 import '../player/video_prefs.dart';
 import '../player/watch_history.dart';
 import '../src/rust/api/catalog.dart' as catalog;
@@ -180,6 +181,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _saveProgress();
     _closing = true;
     _hud.preview?.close();
+    _hud.subtitles?.close();
     _poll?.cancel();
     _saveTimer?.cancel();
     _decoderTimer?.cancel();
@@ -325,6 +327,7 @@ class _PlayerPageState extends State<PlayerPage> {
             _videoShown = true;
           });
           _findSkips();
+          _findSubtitles();
           _watchDecoder();
         }
         if (_videoShown) _lastPosition = pos;
@@ -350,6 +353,21 @@ class _PlayerPageState extends State<PlayerPage> {
     return !s.buffering &&
         (s.buffer - s.position >= const Duration(seconds: 3) ||
             s.duration - s.buffer < const Duration(seconds: 3));
+  }
+
+  /// Legendas de fora do arquivo: as soltas no torrent e as dos addons.
+  void _findSubtitles() {
+    final target = widget.target;
+    if (target == null) return;
+    // Catálogos com código próprio: os addons de legenda usam o do IMDb.
+    final id = target.videoId.startsWith('tt') || !target.metaId.startsWith('tt')
+        ? target.videoId
+        : target.season == null
+        ? target.metaId
+        : '${target.metaId}:${target.season}:${target.episode}';
+    final finder = SubtitleFinder(_player, kind: target.kind, id: id, hash: _hash);
+    _hud.subtitles = finder;
+    finder.start();
   }
 
   /// Abertura e resumo: os capítulos do arquivo valem mais que as bases, que
@@ -535,6 +553,7 @@ class _PlayerPageState extends State<PlayerPage> {
     _poll?.cancel();
     _nextErrorTimer?.cancel();
     _hud.preview?.close();
+    _hud.subtitles?.close();
     _hud.dispose();
     _player.dispose();
     final hash = _hash;

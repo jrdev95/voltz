@@ -210,6 +210,22 @@ pub(crate) struct MetaResponse {
     pub meta: Meta,
 }
 
+/// Uma legenda oferecida por um addon.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Subtitle {
+    /// Código de idioma (`pob`, `por`, `eng`...) ou o texto que o addon quiser.
+    #[serde(default)]
+    pub lang: String,
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SubtitleResponse {
+    /// Uma por uma: um item estranho não derruba os outros.
+    #[serde(default)]
+    pub subtitles: Vec<serde_json::Value>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct StreamResponse {
     #[serde(default)]

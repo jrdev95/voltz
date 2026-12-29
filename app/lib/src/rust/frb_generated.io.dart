@@ -10,6 +10,7 @@ import 'api/catalog.dart';
 import 'api/player.dart';
 import 'api/settings.dart';
 import 'api/sources.dart';
+import 'api/subtitles.dart';
 import 'api/trackers.dart';
 import 'api/update.dart';
 import 'dart:async';
@@ -97,6 +98,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected List<StreamItem> dco_decode_list_stream_item(dynamic raw);
 
+@protected List<SubtitleItem> dco_decode_list_subtitle_item(dynamic raw);
+
 @protected LoginCode dco_decode_login_code(dynamic raw);
 
 @protected MetaDetail dco_decode_meta_detail(dynamic raw);
@@ -132,6 +135,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 @protected StreamItem dco_decode_stream_item(dynamic raw);
 
 @protected StreamStatus dco_decode_stream_status(dynamic raw);
+
+@protected SubtitleItem dco_decode_subtitle_item(dynamic raw);
 
 @protected SyncOutcome dco_decode_sync_outcome(dynamic raw);
 
@@ -213,6 +218,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected List<StreamItem> sse_decode_list_stream_item(SseDeserializer deserializer);
 
+@protected List<SubtitleItem> sse_decode_list_subtitle_item(SseDeserializer deserializer);
+
 @protected LoginCode sse_decode_login_code(SseDeserializer deserializer);
 
 @protected MetaDetail sse_decode_meta_detail(SseDeserializer deserializer);
@@ -248,6 +255,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 @protected StreamItem sse_decode_stream_item(SseDeserializer deserializer);
 
 @protected StreamStatus sse_decode_stream_status(SseDeserializer deserializer);
+
+@protected SubtitleItem sse_decode_subtitle_item(SseDeserializer deserializer);
 
 @protected SyncOutcome sse_decode_sync_outcome(SseDeserializer deserializer);
 
@@ -329,6 +338,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 
 @protected void sse_encode_list_stream_item(List<StreamItem> self, SseSerializer serializer);
 
+@protected void sse_encode_list_subtitle_item(List<SubtitleItem> self, SseSerializer serializer);
+
 @protected void sse_encode_login_code(LoginCode self, SseSerializer serializer);
 
 @protected void sse_encode_meta_detail(MetaDetail self, SseSerializer serializer);
@@ -364,6 +375,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
 @protected void sse_encode_stream_item(StreamItem self, SseSerializer serializer);
 
 @protected void sse_encode_stream_status(StreamStatus self, SseSerializer serializer);
+
+@protected void sse_encode_subtitle_item(SubtitleItem self, SseSerializer serializer);
 
 @protected void sse_encode_sync_outcome(SyncOutcome self, SseSerializer serializer);
 

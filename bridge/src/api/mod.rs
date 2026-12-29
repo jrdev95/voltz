@@ -5,5 +5,6 @@ pub mod catalog;
 pub mod player;
 pub mod settings;
 pub mod sources;
+pub mod subtitles;
 pub mod trackers;
 pub mod update;

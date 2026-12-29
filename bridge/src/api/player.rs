@@ -37,6 +37,15 @@ fn opening() -> &'static Mutex<HashMap<String, tokio::task::JoinHandle<()>>> {
     O.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// O vídeo aberto numa reprodução, se já estiver pronto.
+pub(crate) fn ready_video(hash: &str) -> Option<(InfoHash, Opened)> {
+    let info = InfoHash::parse(hash).ok()?;
+    match sessions().lock().unwrap().get(&info.to_string()) {
+        Some(Phase::Ready(opened)) => Some((info, opened.clone())),
+        _ => None,
+    }
+}
+
 /// O que se mede de cada reprodução para o histórico de fontes.
 struct Metrics {
     started: Instant,
