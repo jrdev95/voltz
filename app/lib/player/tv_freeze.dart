@@ -57,7 +57,10 @@ class FreezeWatch {
     if (mpv is! NativePlayer) return null;
     final screen = int.tryParse(await mpv.getProperty('frame-drop-count')) ?? 0;
     final decoder = int.tryParse(await mpv.getProperty('decoder-frame-drop-count')) ?? 0;
+    final size = double.tryParse(await mpv.getProperty('file-size')) ?? 0;
+    final seconds = _player.state.duration.inSeconds;
     return describeFreeze(
+      megabits: size > 0 && seconds > 0 ? size * 8 / seconds / 1e6 : null,
       screenDrops: screen,
       decoderDrops: decoder,
       appStops: appStops,
@@ -76,10 +79,14 @@ String describeFreeze({
   required int appStops,
   required Duration longestStop,
   required Duration? leastReady,
+
+  /// Média do arquivo inteiro: pouca para a resolução dá quadriculado na imagem.
+  double? megabits,
 }) => [
   'perdidos: $screenDrops na tela, $decoderDrops no decodificador',
   appStops == 0
       ? 'app não parou'
       : 'app parou ${appStops}x (até ${(longestStop.inMilliseconds / 1000).toStringAsFixed(1).replaceAll('.', ',')} s)',
   if (leastReady != null) 'pronto: mín. ${leastReady.inSeconds} s',
+  if (megabits != null) '${megabits.toStringAsFixed(1).replaceAll('.', ',')} Mb/s',
 ].join('  ·  ');

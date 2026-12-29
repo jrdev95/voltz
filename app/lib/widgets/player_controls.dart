@@ -170,7 +170,8 @@ class _PlayerControlsState extends State<PlayerControls> {
   static const _nextCardAt = Duration(seconds: 40);
   static const _countdownFrom = 10;
 
-  /// Quanto o botão de pular fica sozinho na tela; depois, só com os controles.
+  /// Quanto o botão de pular fica sozinho na tela; depois, só com os controles
+  /// (na TV, ▲ mostra e já para nele), até o trecho acabar.
   static const _skipAlone = Duration(seconds: 10);
 
   // Com o foco aqui, as teclas comandam o vídeo; num botão, navegam entre eles.
@@ -527,12 +528,19 @@ class _PlayerControlsState extends State<PlayerControls> {
     if (!Device.isTv || !_isTop) return;
     if (entered && _focus.hasPrimaryFocus) {
       // OK já pula; ◀ ▶ continuam avançando e voltando.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _skip != null) _skipFocus.requestFocus();
-      });
+      _focusSkip();
     } else if (_skipFocus.hasFocus && (now == null || !fresh && !_visible)) {
       _focus.requestFocus();
     }
+  }
+
+  /// No quadro seguinte: o botão pode estar aparecendo agora.
+  void _focusSkip() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted && _skip != null && _skipFocus.context != null) _skipFocus.requestFocus();
+      })
+      ..ensureVisualUpdate(); // pausado, nada mais pediria um quadro
   }
 
   void _skipNow() {
@@ -592,17 +600,19 @@ class _PlayerControlsState extends State<PlayerControls> {
         k == LogicalKeyboardKey.space;
     if (navigation && !node.hasPrimaryFocus) {
       _wake();
-      // TV, no botão de pular: ◀ ▶ são do vídeo, e ▼ vai para os botões.
+      // TV, no botão de pular: ◀ ▶ são do vídeo.
       if (Device.isTv && _skipFocus.hasPrimaryFocus) {
         if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) {
           _focus.requestFocus();
           _arrowSeek(k == LogicalKeyboardKey.arrowLeft ? -10 : 10);
           return KeyEventResult.handled;
         }
+        // Ele fica em cima da barra de tempo: ▼ desce para ela, e ▲ não tem para onde ir.
         if (k == LogicalKeyboardKey.arrowDown) {
-          _playFocus.requestFocus();
+          _focus.requestFocus();
           return KeyEventResult.handled;
         }
+        if (k == LogicalKeyboardKey.arrowUp) return KeyEventResult.handled;
       }
       // TV: ▲ sai dos botões para a barra de tempo, onde ◀ ▶ avançam e voltam.
       if (Device.isTv && k == LogicalKeyboardKey.arrowUp && _panel == null && _countdown == null) {
@@ -617,10 +627,15 @@ class _PlayerControlsState extends State<PlayerControls> {
       if (e is KeyDownEvent) _scrub != null ? _endScrub() : _togglePlay();
       return KeyEventResult.handled;
     }
-    // TV: ▼ leva aos botões, ▲ só mostra os controles (o volume é o da TV).
+    // TV: ▼ leva aos botões; ▲ mostra os controles e, se der para pular a
+    // abertura, sobe até esse botão (o volume é o da TV).
     if (Device.isTv && (k == LogicalKeyboardKey.arrowUp || k == LogicalKeyboardKey.arrowDown)) {
       _wake();
-      if (k == LogicalKeyboardKey.arrowDown) _playFocus.requestFocus();
+      if (k == LogicalKeyboardKey.arrowDown) {
+        _playFocus.requestFocus();
+      } else if (_skip != null) {
+        _focusSkip();
+      }
       return KeyEventResult.handled;
     }
     if (k == LogicalKeyboardKey.space || k == LogicalKeyboardKey.keyK) {

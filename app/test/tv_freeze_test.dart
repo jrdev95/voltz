@@ -9,10 +9,11 @@ void main() {
       appStops: 2,
       longestStop: const Duration(milliseconds: 1120),
       leastReady: const Duration(seconds: 35),
+      megabits: 2.34,
     );
     expect(
       text,
-      'perdidos: 24 na tela, 0 no decodificador  ·  app parou 2x (até 1,1 s)  ·  pronto: mín. 35 s',
+      'perdidos: 24 na tela, 0 no decodificador  ·  app parou 2x (até 1,1 s)  ·  pronto: mín. 35 s  ·  2,3 Mb/s',
     );
   });
 
